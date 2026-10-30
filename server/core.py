@@ -39,9 +39,11 @@ CALL_STATES = ['pending', 'attending', 'done']
 ACTIONS = {
     'set_name': ('Salva o nome informado pelo cliente.', {'name': {'type': 'string'}}, ['name']),
     'show_product': ('Mostra foto e detalhes de um produto na tela.', {'product_id': {'type': 'string'}}, ['product_id']),
+    'present_products': ('Apresenta produtos em sequência sem alterar o pedido. Use de 1 a 10 IDs diferentes. photo mostra foto, descrição e preço; ingredients mostra a foto e depois cada ingrediente na ordem do catálogo. O cliente de voz controla a narração de cada passo.', {'product_ids': {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1, 'maxItems': 10}, 'mode': {'type': 'string', 'enum': ['photo', 'ingredients']}}, ['product_ids', 'mode']),
     'add_item': ('Adiciona um item solicitado ao rascunho, sem enviar à cozinha.', {'product_id': {'type': 'string'}, 'quantity': {'type': 'integer'}, 'notes': {'type': 'string'}}, ['product_id', 'quantity', 'notes']),
     'update_item': ('Altera quantidade e observações de uma linha do rascunho.', {'line_id': {'type': 'string'}, 'quantity': {'type': 'integer'}, 'notes': {'type': 'string'}}, ['line_id', 'quantity', 'notes']),
     'set_drink_options': ('Registra somente os complementos aceitos para uma bebida existente; [] confirma sem complementos. Preserva quantidade e observações.', {'line_id': {'type': 'string'}, 'options': {'type': 'array', 'items': {'type': 'string', 'enum': list(DRINK_CONFIG['labels'])}}}, ['line_id', 'options']),
+    'set_removed_ingredients': ('Define a lista COMPLETA de ingredientes retirados de uma linha de hambúrguer ainda não enviada. Use os nomes EXATOS do catálogo; [] restaura todos. Preserva quantidade, preço e observações. Não remove o lanche.', {'line_id': {'type': 'string'}, 'removed_ingredients': {'type': 'array', 'items': {'type': 'string'}}}, ['line_id', 'removed_ingredients']),
     'remove_item': ('Remove uma linha do rascunho.', {'line_id': {'type': 'string'}}, ['line_id']),
     'clear_cart': ('Limpa somente o rascunho não enviado.', {}, []),
     'review_order': ('Prepara o resumo atualizado para pedir confirmação ao cliente.', {}, []),
@@ -54,7 +56,8 @@ for _action_name in ('add_item', 'update_item'):
     _description, _properties, _required = ACTIONS[_action_name]
     _properties['options'] = {'type': ['array', 'null'], 'items': {'type': 'string', 'enum': list(DRINK_CONFIG['labels'])}}
     _properties['options_confirmed'] = {'type': ['boolean', 'null']}
-    _required.extend(['options', 'options_confirmed'])
+    _properties['removed_ingredients'] = {'type': ['array', 'null'], 'items': {'type': 'string'}, 'description': 'Lista completa de nomes EXATOS dos ingredientes retirados do hambúrguer. [] restaura; null preserva no update_item.'}
+    _required.extend(['options', 'options_confirmed', 'removed_ingredients'])
 
 
 class APIError(Exception):
@@ -194,9 +197,28 @@ def ensure_drinks_confirmed(session):
 
 def line_description(line):
     details = list(line.get('option_labels', []))
+    if line.get('removed_ingredients'):
+        details.append('sem ' + ', '.join(line['removed_ingredients']))
     if line.get('notes'):
         details.append(line['notes'])
     return '%s× %s%s' % (line['quantity'], line['name'], ' (%s)' % '; '.join(details) if details else '')
+
+
+def normalize_removed_ingredients(product, values):
+    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+        raise APIError(400, 'As retiradas devem ser uma lista de ingredientes do catálogo.', 'INVALID_REMOVED_INGREDIENTS')
+    ingredients = product.get('ingredients', [])
+    if (values and product['category'] != 'burger') or any(value not in ingredients for value in values):
+        raise APIError(400, 'Só é possível retirar ingredientes existentes no hambúrguer escolhido, usando os nomes do catálogo.', 'INVALID_REMOVED_INGREDIENTS')
+    selected = set(values)
+    return [ingredient for ingredient in ingredients if ingredient in selected]
+
+
+def normalize_order(order):
+    # Compatibilidade de leitura: pedidos históricos não precisam de migração destrutiva.
+    for line in order.get('items', []):
+        line.setdefault('removed_ingredients', [])
+    return order
 
 
 class Store:
@@ -269,6 +291,7 @@ class Store:
             raise APIError(404, 'Atendimento não encontrado. Inicie um novo atendimento.', 'SESSION_NOT_FOUND')
         cart = json.loads(r['cart'])
         for line in cart:
+            line.setdefault('removed_ingredients', [])
             if 'options' in line:
                 line['option_labels'] = option_labels(line['options'])
         return {'id': r['id'], 'table': r['table_no'], 'customer_name': r['customer_name'], 'cart': cart,
@@ -324,7 +347,7 @@ class Store:
         with self.lock, self.connect() as c:
             c.execute('BEGIN IMMEDIATE')
             s = self._session(c, session_id)
-            if action in ('add_item', 'update_item', 'set_drink_options', 'remove_item', 'clear_cart', 'review_order') and 'expected_revision' in args:
+            if action in ('add_item', 'update_item', 'set_drink_options', 'set_removed_ingredients', 'remove_item', 'clear_cart', 'review_order') and 'expected_revision' in args:
                 expected = args['expected_revision']
                 if isinstance(expected, bool) or not isinstance(expected, int) or expected != s['revision']:
                     raise APIError(409, 'Seu pedido foi atualizado em outra tela. Confira o resumo e tente novamente.', 'CART_CHANGED')
@@ -335,6 +358,27 @@ class Store:
             elif action == 'show_product':
                 p = self.product(c, args.get('product_id', ''))
                 result.update(product=p, message='%s: %s. %s%s' % (p['name'], p['description'], money(p.get('promo_price_cents') if p.get('promo_price_cents') is not None else p['price_cents']), '' if p['available'] else ' — esgotado no momento.'))
+            elif action == 'present_products':
+                ids, mode = args.get('product_ids'), args.get('mode')
+                if not isinstance(ids, list) or not 1 <= len(ids) <= 10 or any(not isinstance(value, str) for value in ids) or len(set(ids)) != len(ids):
+                    raise APIError(400, 'Escolha de 1 a 10 produtos diferentes do catálogo.', 'INVALID_PRESENTATION')
+                if mode not in ('photo', 'ingredients'):
+                    raise APIError(400, 'Escolha apresentação por foto ou ingredientes.', 'INVALID_PRESENTATION')
+                products = [self.product(c, product_id) for product_id in ids]
+                steps = []
+                for product in products:
+                    unavailable = ' Está esgotado no momento.' if not product['available'] else ''
+                    if mode == 'photo':
+                        price = product.get('promo_price_cents') if product.get('promo_price_cents') is not None else product['price_cents']
+                        narration = '%s. %s. %s.%s' % (product['name'], product['description'].rstrip('.'), money(price), unavailable)
+                    else:
+                        narration = '%s.%s' % (product['name'], unavailable)
+                    steps.append({'product_id': product['id'], 'view': 'photo', 'ingredient_index': None, 'narration': narration})
+                    if mode == 'ingredients':
+                        steps.extend({'product_id': product['id'], 'view': 'layers', 'ingredient_index': index, 'narration': ingredient + '.'}
+                                     for index, ingredient in enumerate(product.get('ingredients', [])))
+                result.update(presentation={'id': uid(), 'steps': steps}, message=' '.join(step['narration'] for step in steps))
+                return result
             elif action == 'add_item':
                 p = self.product(c, args.get('product_id', ''))
                 if not p['available']:
@@ -342,7 +386,8 @@ class Store:
                 qty, notes = quantity(args.get('quantity', 1)), clean(args.get('notes', ''), 250)
                 price = p.get('promo_price_cents') if p.get('promo_price_cents') is not None else p['price_cents']
                 preparation = prepare_options(p['id'], args)
-                same = next((x for x in s['cart'] if x['product_id'] == p['id'] and x['notes'] == notes and x['unit_price_cents'] == price and x.get('options', []) == preparation['options'] and x.get('options_confirmed') is preparation['options_confirmed']), None)
+                removed = normalize_removed_ingredients(p, args['removed_ingredients'] if args.get('removed_ingredients') is not None else [])
+                same = next((x for x in s['cart'] if x['product_id'] == p['id'] and x['notes'] == notes and x['unit_price_cents'] == price and x.get('options', []) == preparation['options'] and x.get('options_confirmed') is preparation['options_confirmed'] and x.get('removed_ingredients', []) == removed), None)
                 if same:
                     same['quantity'] = quantity(same['quantity'] + qty)
                     same['line_total_cents'] = same['quantity'] * price
@@ -350,20 +395,32 @@ class Store:
                     if len(s['cart']) >= 30:
                         raise APIError(400, 'Seu pedido já tem muitos itens. Posso chamar um garçom para ajudar.')
                     s['cart'].append({'id': uid(), 'product_id': p['id'], 'name': p['name'], 'quantity': qty,
-                                      'notes': notes, 'unit_price_cents': price, 'line_total_cents': qty * price, **preparation})
+                                      'notes': notes, 'unit_price_cents': price, 'line_total_cents': qty * price, 'removed_ingredients': removed, **preparation})
                 self._touch_cart(s)
                 if preparation['options_confirmed'] is False:
                     line = same or s['cart'][-1]
                     result.update(product=p, message='%s está no rascunho. %s' % (p['name'], line_drink_prompt(line)), **pending_details(line))
                 else:
                     result.update(product=p, message='%s adicionado ao seu pedido. Quer mais alguma coisa ou já podemos revisar?' % p['name'])
-            elif action in ('update_item', 'set_drink_options', 'remove_item'):
+            elif action in ('update_item', 'set_drink_options', 'set_removed_ingredients', 'remove_item'):
                 line = next((x for x in s['cart'] if x['id'] == args.get('line_id')), None)
                 if not line:
                     raise APIError(404, 'Item do pedido não encontrado.', 'LINE_NOT_FOUND')
                 if action == 'remove_item':
                     s['cart'].remove(line)
                     result['message'] = 'Removi %s do rascunho.' % line['name']
+                elif action == 'set_removed_ingredients':
+                    product = self.product(c, line['product_id'])
+                    if product['category'] != 'burger':
+                        raise APIError(400, 'Só é possível retirar ingredientes de um hambúrguer.', 'INVALID_REMOVED_INGREDIENTS')
+                    removed = normalize_removed_ingredients(product, args.get('removed_ingredients'))
+                    changed = removed != line.get('removed_ingredients', [])
+                    line['removed_ingredients'] = removed
+                    result['message'] = ('%s ficou sem %s.' % (line['name'], ', '.join(removed))) if removed else '%s está com todos os ingredientes do catálogo.' % line['name']
+                    if changed:
+                        self._touch_cart(s)
+                    self._save(c, s)
+                    return result
                 elif action == 'set_drink_options':
                     if line['product_id'] not in DRINK_CONFIG['products']:
                         raise APIError(400, 'Esse produto não tem complementos de bebida.', 'INVALID_DRINK_OPTIONS')
@@ -376,6 +433,8 @@ class Store:
                     self._save(c, s)
                     return result
                 else:
+                    if args.get('removed_ingredients') is not None:
+                        line['removed_ingredients'] = normalize_removed_ingredients(self.product(c, line['product_id']), args['removed_ingredients'])
                     line.update(prepare_options(line['product_id'], args, existing=line))
                     line['quantity'] = quantity(args.get('quantity', line['quantity']))
                     line['notes'] = clean(args.get('notes', line['notes']), 250)
@@ -405,7 +464,7 @@ class Store:
                     raise APIError(400, 'Aguarde uma confirmação afirmativa do cliente.', 'CONFIRMATION_REQUIRED')
                 previous = c.execute('SELECT data FROM orders WHERE session_id=? AND cart_revision=?', (session_id, rev)).fetchone()
                 if previous:
-                    order = json.loads(previous['data'])
+                    order = normalize_order(json.loads(previous['data']))
                     result.update(order=order, message='O pedido #%03d já foi recebido pela cozinha. Quando precisar, aperte o botão para chamar %s novamente!' % (order['number'], self.settings()['assistant_name']))
                     return result
                 if rev != s['revision'] or s['reviewed_revision'] != rev:
@@ -468,7 +527,7 @@ class Store:
                 rows = c.execute('SELECT data FROM orders WHERE session_id=? ORDER BY number DESC', (session_id,)).fetchall()
             else:
                 rows = c.execute('SELECT data FROM orders WHERE session_id=? AND number=? ORDER BY number DESC', (session_id, order_number)).fetchall()
-            orders = [json.loads(row['data']) for row in rows]
+            orders = [normalize_order(json.loads(row['data'])) for row in rows]
         return {'orders': orders, 'checked_at': now()}
 
     def records(self, table):
@@ -483,7 +542,7 @@ class Store:
                 active.sort(key=lambda value: (0 if value['request_count'] >= 2 else 1, value['created_at'], value['id']))
                 done.sort(key=lambda value: value['updated_at'], reverse=True)
                 return (active + done)[:300]
-            return [json.loads(r['data']) for r in c.execute('SELECT data FROM orders ORDER BY number DESC LIMIT 300')]
+            return [normalize_order(json.loads(r['data'])) for r in c.execute('SELECT data FROM orders ORDER BY number DESC LIMIT 300')]
 
     def update_record(self, table, record_id, status):
         states = ORDER_STATES if table == 'orders' else CALL_STATES
@@ -494,7 +553,7 @@ class Store:
             row = c.execute('SELECT data FROM %s WHERE id=?' % table, (record_id,)).fetchone()
             if not row:
                 raise APIError(404, 'Registro não encontrado.')
-            value = normalize_call(json.loads(row['data'])) if table == 'calls' else json.loads(row['data'])
+            value = normalize_call(json.loads(row['data'])) if table == 'calls' else normalize_order(json.loads(row['data']))
             current = states.index(value['status'])
             desired = states.index(status)
             if desired not in (current, current + 1):
@@ -715,6 +774,66 @@ def demo_drink_options(text, current=None):
     return [key for key in DRINK_CONFIG['labels'] if key in selected]
 
 
+DEMO_PRODUCT_ALIASES = {'classic': [r'\bclassico\b'], 'cheddar': [r'\bcheddar\b', r'\bduplo\b'], 'bacon': [r'\bbacon\b'], 'veggie': [r'\bvegetariano\b', r'\bveggie\b', r'\bvegetal\b', r'\bverde\b'], 'cola': [r'\bcola\b', r'\bcoca\b'], 'guarana': [r'\bguarana\b'], 'orange': [r'\blaranja\b'], 'passion': [r'\bmaracuja\b'], 'sparkling': [r'\bagua com gas\b'], 'water': [r'\bagua sem gas\b', r'\bagua\b']}
+
+
+def demo_removed_ingredients(product, text):
+    """Resolve apenas retiradas claras; os valores retornados são nomes do catálogo."""
+    clauses = re.findall(r'\b(?:sem|tir(?:a|ar|e)|retir(?:a|ar|e)|remov(?:a|er|e))\s+(.*?)(?=\b(?:do|da|no|na)\s+(?:meu\s+|minha\s+)?(?:lanche|hamburguer|brasa|classico|bacon|cheddar|duplo|verde|veggie|vegetariano)\b|$)', normalized(text))
+    if not clauses:
+        return None
+    selected = []
+    for clause in clauses:
+        for phrase in re.split(r'\s+e\s+|,|\s+sem\s+', clause):
+            phrase = re.sub(r'^(?:o|a|os|as)\s+|\s+(?:por favor|obrigad[oa])[.! ]*$', '', phrase.strip()).strip(' .!?')
+            if not phrase:
+                continue
+            choices = [value for value in product.get('ingredients', []) if normalized(value) == phrase]
+            if not choices:
+                # Nomes curtos só são resolvidos quando há um único ingrediente correspondente.
+                choices = [value for value in product.get('ingredients', []) if normalized(value).startswith(phrase + ' ')]
+            if len(choices) != 1:
+                raise APIError(400, 'Qual ingrediente de %s você quer retirar? Os ingredientes são: %s.' % (product['name'], ', '.join(product.get('ingredients', []))), 'INGREDIENT_CLARIFICATION_REQUIRED')
+            selected.append(choices[0])
+    return normalize_removed_ingredients(product, selected)
+
+
+def demo_change_ingredients(store, session, text):
+    """Retirar um ingrediente jamais passa pela remoção da linha inteira."""
+    t = normalized(text)
+    command = re.search(r'\b(?:tir(?:a|ar|e)|retir(?:a|ar|e)|remov(?:a|er|e))\s+', t)
+    starts_without = re.match(r'\s*sem\s+', t)
+    if not command and not starts_without:
+        return None
+    products = {product['id']: product for product in store.products()}
+    burgers = [product for product in products.values() if product['category'] == 'burger']
+    # "Tira o bacon" pode ser o lanche inteiro; ingredientes pedem contexto inequívoco.
+    ingredient_words = {normalized(ingredient) for product in burgers for ingredient in product['ingredients']}
+    ingredient_words.update(value.split()[0] for value in list(ingredient_words))
+    target_phrase = re.search(r'\b(?:do|da|no|na)\s+(?:meu\s+|minha\s+)?(.+)$', t)
+    removal_text = t[:target_phrase.start()] if target_phrase else t
+    mentioned = any(re.search(r'\b' + re.escape(word) + r'\b', removal_text) for word in ingredient_words)
+    product_only = command and any(re.fullmatch(r'(?:o\s+|a\s+)?' + pattern.replace(r'\b', '') + r'[.! ]*', t[command.end():]) for patterns in DEMO_PRODUCT_ALIASES.values() for pattern in patterns)
+    if not starts_without and not target_phrase and (not mentioned or product_only):
+        return None
+    candidates = [line for line in session['cart'] if products[line['product_id']]['category'] == 'burger']
+    if target_phrase:
+        target_ids = [product_id for product_id, patterns in DEMO_PRODUCT_ALIASES.items() if any(re.search(pattern, target_phrase.group(1)) for pattern in patterns)]
+        if target_ids:
+            candidates = [line for line in candidates if line['product_id'] in target_ids]
+    if len(candidates) != 1:
+        message = 'De qual lanche do rascunho você quer retirar esse ingrediente?' if candidates else 'Não encontrei esse lanche no rascunho. Se o pedido já foi enviado, posso chamar um garçom para ajudar.'
+        return {'session': session, 'message': message}
+    line = candidates[0]
+    try:
+        removed = demo_removed_ingredients(products[line['product_id']], removal_text)
+    except APIError as exc:
+        return {'session': session, 'message': exc.message}
+    if removed is None:
+        return None
+    return store.action(session['id'], {'action': 'set_removed_ingredients', 'line_id': line['id'], 'removed_ingredients': line.get('removed_ingredients', []) + removed})
+
+
 def demo_chat(store, session_id, text, request_id=None):
     """Roteiro determinístico; a interface o identifica como demonstração sem OpenAI."""
     request_id = call_request_id(request_id)
@@ -760,6 +879,10 @@ def demo_chat(store, session_id, text, request_id=None):
     if re.search(r'\b(nao|nunca)\b', t):
         fallback['message'] = 'Tudo bem, não alterei seu pedido nem abri chamado. O que você prefere fazer?'
         return fallback
+    if not new_product_order and not question:
+        changed_ingredients = demo_change_ingredients(store, s, text)
+        if changed_ingredients is not None:
+            return changed_ingredients
     if re.fullmatch(r'\s*(?:um |uma |o |a )?(?:garcom|garcon|humano|atendente|atendimento humano)[.! ]*', t):
         return store.action(session_id, {'action': 'call_waiter', 'reason': text, 'request_id': request_id})
     if re.search(r'\b(limpar|esvaziar|recomecar)\b', t) or 'cancelar pedido' in t:
@@ -791,11 +914,13 @@ def demo_chat(store, session_id, text, request_id=None):
             p = result['product']
         result['message'] = 'Eu indicaria o %s: %s. Vou mostrar a foto. Faz seu estilo?' % (p['name'], p['description'])
         return result
-    aliases = {'classic': [r'\bclassico\b'], 'cheddar': [r'\bcheddar\b', r'\bduplo\b'], 'bacon': [r'\bbacon\b'], 'veggie': [r'\bvegetariano\b', r'\bveggie\b', r'\bvegetal\b'], 'cola': [r'\bcola\b', r'\bcoca\b'], 'guarana': [r'\bguarana\b'], 'orange': [r'\blaranja\b'], 'passion': [r'\bmaracuja\b'], 'sparkling': [r'\bagua com gas\b'], 'water': [r'\bagua sem gas\b', r'\bagua\b']}
+    aliases = DEMO_PRODUCT_ALIASES
     matches = []
     for product_id, patterns in aliases.items():
         pos = next((m.start() for pat in patterns for m in [re.search(pat, t)] if m), None)
         if pos is not None and not (product_id == 'water' and re.search(r'\bagua com gas\b', t)):
+            if product_id in ('bacon', 'cheddar') and re.search(r'\bsem\s+(?:(?!\be\s+(?:um|uma|dois|duas|\d+)\b).)*$', t[:pos]):
+                continue
             # Laranja no guaraná é preparo; não cria automaticamente um suco.
             if product_id == 'orange' and re.search(r'\b(guarana|agua|cola|coca)\b', t) and not re.search(r'\bsuco(?: de)? laranja\b', t):
                 continue
@@ -803,34 +928,51 @@ def demo_chat(store, session_id, text, request_id=None):
     matches.sort()
     if matches:
         remove = bool(re.search(r'\b(remov\w*|tir\w*|exclu\w*)\b', t))
-        query = bool(re.search(r'\b(mostra\w*|foto|ingrediente\w*|preco|quanto|como|tem|qual)\b', t)) and not re.search(r'\b(quero|adicion\w*|coloca\w*|manda\w*)\b', t)
+        explore = bool(re.search(r'\bquero\s+(?:conhecer|ver|saber|entender|olhar)\b', t))
+        query = explore or bool(re.search(r'\b(mostra\w*|foto|ingrediente\w*|preco|quanto|como|tem|qual)\b', t)) and not re.search(r'\b(quero|adicion\w*|coloca\w*|manda\w*)\b', t)
+        if query:
+            result = store.action(session_id, {'action': 'present_products', 'product_ids': [product_id for _, product_id in matches], 'mode': 'ingredients' if re.search(r'\bingrediente\w*\b', t) else 'photo'})
+            # O campo antigo continua disponível para clientes sem apresentação sequencial.
+            result['product'] = next(product for product in store.products() if product['id'] == matches[0][1])
+            return result
+        removals = {}
+        if not remove:
+            products = {product['id']: product for product in store.products()}
+            for match_index, (pos, product_id) in enumerate(matches):
+                if products[product_id]['category'] != 'burger':
+                    continue
+                segment_end = matches[match_index + 1][0] if match_index + 1 < len(matches) else len(t)
+                segment = re.sub(r'\s+e\s+(?:(?:um|uma|dois|duas|tres|quatro|\d+)\s+)?$', '', t[pos:segment_end])
+                try:
+                    removals[product_id] = demo_removed_ingredients(products[product_id], segment) or []
+                except APIError as exc:
+                    return {'session': s, 'message': exc.message}
         result = fallback
         for match_index, (pos, product_id) in enumerate(matches):
             if remove:
                 current = store.session(session_id)
-                line = next((x for x in current['cart'] if x['product_id'] == product_id), None)
-                if not line:
+                lines = [x for x in current['cart'] if x['product_id'] == product_id]
+                if len(lines) > 1:
+                    return {'session': current, 'message': 'Há mais de uma linha desse lanche. Qual delas você quer remover?'}
+                if not lines:
                     result = {'session': current, 'message': 'Esse produto não está no seu rascunho.'}
                 else:
-                    result = store.action(session_id, {'action': 'remove_item', 'line_id': line['id']})
-            elif query:
-                result = store.action(session_id, {'action': 'show_product', 'product_id': product_id})
-                break
+                    result = store.action(session_id, {'action': 'remove_item', 'line_id': lines[0]['id']})
             else:
                 before = t[max(0, pos - 25):pos].split()
                 token = before[-1] if before else ''
                 numbers = {'um': 1, 'uma': 1, 'dois': 2, 'duas': 2, 'tres': 3, 'quatro': 4}
                 qty = int(token) if token.isdigit() else numbers.get(token, 1)
                 segment = t[pos:matches[match_index + 1][0] if match_index + 1 < len(matches) else len(t)]
-                notes = 'Sem cebola' if 'sem cebola' in segment and product_id in ('classic', 'cheddar', 'bacon', 'veggie') else ''
-                extra = {}
+                notes = ''
+                extra = {'removed_ingredients': removals.get(product_id, [])}
                 if product_id in DRINK_CONFIG['products']:
                     options = demo_drink_options(segment)
                     if options is not None:
                         values = normalize_drink_options(product_id, options)
                         no_squeeze = declines_squeezing(segment) or bool(re.search(r'natural|sem (?:nada|extras|complementos)', segment))
                         needs_squeezed = product_id in ('water', 'sparkling') and 'lemon' in values and 'squeezed_lemon' not in values and not no_squeeze
-                        extra = {'options': values, 'options_confirmed': not needs_squeezed}
+                        extra.update(options=values, options_confirmed=not needs_squeezed)
                     if 'sem gelo' in segment:
                         notes = 'Sem gelo'
                     if 'sem limao' in segment:
@@ -843,14 +985,13 @@ def demo_chat(store, session_id, text, request_id=None):
         if pending and not query and not remove:
             result.update(message='Os itens estão no rascunho. ' + line_drink_prompt(pending), **pending_details(pending))
         return result
-    if 'sem cebola' in t and s['cart']:
-        line = next((x for x in reversed(s['cart']) if x['product_id'] in ('classic', 'cheddar', 'bacon', 'veggie')), None)
-        if line:
-            return store.action(session_id, {'action': 'update_item', 'line_id': line['id'], 'quantity': line['quantity'], 'notes': 'Sem cebola'})
     if s['reviewed_revision'] == s['revision'] and re.search(r'\b(nao|espera|ainda)\b', t):
         fallback['message'] = 'Tudo bem, não enviei. O que você quer ajustar?'
     elif re.search(r'\b(cardapio|menu|opcoes|lanches)\b', t):
-        fallback['message'] = 'Temos Clássico, Duplo Cheddar, Bacon e Vegetariano, além de refrigerantes, sucos e águas. Quer conhecer algum deles?'
+        products = [product for product in store.products() if product['available'] and (product['category'] == 'burger' or not re.search(r'\blanches\b', t))]
+        if products:
+            return store.action(session_id, {'action': 'present_products', 'product_ids': [product['id'] for product in products[:10]], 'mode': 'ingredients' if 'ingredientes' in t else 'photo'})
+        fallback['message'] = 'O cardápio está indisponível no momento. Posso chamar um garçom para ajudar?'
     elif not s['customer_name'] and not re.search(r'\b(pular|prefiro|sem nome)\b', t):
         settings = store.settings()
         fallback['message'] = 'Oi! Eu sou a %s, a assistente de IA da %s. Como você se chama?' % (settings['assistant_name'], settings['restaurant_name'])

@@ -190,7 +190,8 @@ def test_voice_returns_only_ephemeral_secret(client, monkeypatch):
     assert config['type'] == 'realtime'
     assert config['audio']['input']['transcription']['language'] == 'pt'
     assert config['audio']['output']['voice'] == 'marin'
-    assert len(config['tools']) == 11
+    assert len(config['tools']) == 13
+    assert {'present_products', 'set_removed_ingredients'} <= {tool['name'] for tool in config['tools']}
     assert any(tool['name'] == 'get_order_status' for tool in config['tools'])
     assert any(tool['name'] == 'set_drink_options' for tool in config['tools'])
 
