@@ -42,9 +42,7 @@ export function KioskStage({
   const voiceActive = voiceState !== "idle" || voiceClosing;
   const state = voiceClosing ? "closing" : busy && !voiceActive ? "thinking" : voiceState;
   const status = !ready && !voiceActive ? "Preparando sua mesa…" : stateLabels[state] || stateLabels.idle;
-  const heading = voiceActive
-    ? state === "listening" ? "Pode falar. Estou ouvindo." : state === "closing" ? "Até daqui a pouco." : "Estou aqui com você."
-    : busy ? "Só um instante." : "Pode falar. Estou por aqui.";
+  const heading = busy ? "Só um instante." : "Pode falar. Estou por aqui.";
 
   useEffect(() => {
     const updateFullscreen = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -89,7 +87,7 @@ export function KioskStage({
         </div>
         <div className="kiosk-stage-copy">
           <p className="kiosk-stage-status" role="status"><span aria-hidden="true"/>{status}</p>
-          <h1>{heading}</h1>
+          {!voiceActive ? <h1>{heading}</h1> : null}
           {!voiceActive ? <p className="kiosk-stage-invitation">Toque abaixo para conversar{voiceConfigured ? " ou aperte o botão do totem." : " por texto."}</p> : null}
         </div>
         <button
