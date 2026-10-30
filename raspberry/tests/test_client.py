@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import stat
 import sys
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -306,23 +307,232 @@ def test_websocket_is_only_same_origin_and_paired(config_file):
             with client.websocket_connect('ws://localhost:8080/api/hardware/events'):
                 pass
         with client.websocket_connect('ws://localhost:8080/api/hardware/events', headers={'Origin': 'http://localhost:8080'}) as websocket:
+            assert websocket.receive_json() == {'type': 'hardware_control', 'active': True}
             client.portal.call(app.state.hardware.broadcast)
             assert websocket.receive_json() == {'type': 'button_pressed'}
 
 
 def test_gpio_press_debounces_before_broadcast(monkeypatch):
+    async def scenario():
+        bridge = module.Hardware()
+        await bridge.start()
+        socket = FakeSocket()
+        await bridge.attach(socket)
+        now = [0.0]
+        monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+        # The first press must work even at zero; GPIO callbacks may arrive
+        # from a background thread. Fast repeated edges are ignored.
+        for stamp in [0.0, 0.01, 0.19, 0.21]:
+            now[0] = stamp
+            await asyncio.to_thread(bridge._pressed)
+            await asyncio.sleep(0)
+        assert socket.messages.count({'type': 'button_pressed'}) == 2
+        await bridge.stop()
+    monkeypatch.delenv('GPIO_PIN', raising=False)
+    asyncio.run(scenario())
+
+
+class FakeSocket:
+    def __init__(self):
+        self.messages = []
+        self.closed = False
+        self.fail_send = False
+
+    async def send_json(self, value):
+        if self.fail_send:
+            raise RuntimeError('connection closed')
+        self.messages.append(value)
+
+    async def close(self):
+        self.closed = True
+
+
+class FakeButton:
+    def __init__(self, pin, *, pull_up, bounce_time):
+        self.pin, self.pull_up, self.bounce_time = pin, pull_up, bounce_time
+        self.when_pressed = None
+        self.pressed = False
+        self.close_calls = 0
+
+    def press(self):
+        if not self.pressed:
+            self.pressed = True
+            if self.when_pressed:
+                self.when_pressed()
+
+    def release(self):
+        self.pressed = False
+
+    def close(self):
+        self.close_calls += 1
+
+
+def test_gpio_lifecycle_uses_pull_up_200ms_and_no_repeat_while_held(monkeypatch):
+    created = []
+    def build_button(*args, **kwargs):
+        button = FakeButton(*args, **kwargs)
+        created.append(button)
+        return button
+    monkeypatch.setitem(sys.modules, 'gpiozero', SimpleNamespace(Button=build_button))
+    monkeypatch.delenv('GPIO_PIN', raising=False)
+    async def scenario():
+        bridge = module.Hardware(26)
+        await bridge.start()
+        await bridge.start()
+        assert len(created) == 1
+        button = created[0]
+        assert (button.pin, button.pull_up, button.bounce_time) == (26, True, 0.2)
+        socket = FakeSocket()
+        await bridge.attach(socket)
+        now = [10.0]
+        monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+        button.press()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        now[0] = 11.0
+        button.press()  # Still held: gpiozero does not emit another edge.
+        await asyncio.sleep(0)
+        assert socket.messages.count({'type': 'button_pressed'}) == 1
+        button.release()
+        button.press()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert socket.messages.count({'type': 'button_pressed'}) == 2
+        await bridge.stop()
+        await bridge.stop()
+        assert button.close_calls == 1 and button.when_pressed is None
+        assert bridge.pin is None and bridge.loop is None and not bridge.tasks
+        assert socket.closed
+        bridge._pressed()  # A late GPIO callback cannot resurrect an event.
+        await bridge.start()
+        assert len(created) == 2
+        await bridge.stop()
+    asyncio.run(scenario())
+
+
+def test_gpio_permission_failure_is_clear_and_preserves_screen_control(monkeypatch, capsys):
+    def denied(*args, **kwargs):
+        raise PermissionError('private exception details')
+    monkeypatch.setitem(sys.modules, 'gpiozero', SimpleNamespace(Button=denied))
+    monkeypatch.delenv('GPIO_PIN', raising=False)
+    bridge = module.Hardware(26)
+    asyncio.run(bridge.start())
+    assert bridge.button is None and bridge.pin is None
+    message = capsys.readouterr().out
+    assert 'sem permissão' in message and 'grupo gpio' in message
+    assert 'controle pela tela continua disponível' in message
+    assert 'private exception details' not in message
+    asyncio.run(bridge.stop())
+
+
+def test_missing_gpio_library_does_not_prevent_application_start(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, 'gpiozero', None)
+    monkeypatch.delenv('GPIO_PIN', raising=False)
+    bridge = module.Hardware(26)
+    asyncio.run(bridge.start())
+    assert bridge.button is None
+    assert 'python3-gpiozero e python3-lgpio' in capsys.readouterr().out
+    asyncio.run(bridge.stop())
+
+
+def test_only_latest_browser_receives_button_and_older_browser_is_not_reconnected():
+    async def scenario():
+        bridge = module.Hardware()
+        older, newer = FakeSocket(), FakeSocket()
+        await bridge.attach(older)
+        await bridge.attach(newer)
+        await bridge.attach(newer)  # Registration is idempotent.
+        assert older.messages == [
+            {'type': 'hardware_control', 'active': True},
+            {'type': 'hardware_control', 'active': False},
+        ]
+        assert newer.messages == [{'type': 'hardware_control', 'active': True}]
+        assert not older.closed
+        await bridge.broadcast()
+        assert newer.messages[-1] == {'type': 'button_pressed'}
+        assert {'type': 'button_pressed'} not in older.messages
+        await bridge.detach(newer)
+        assert older.messages[-1] == {'type': 'hardware_control', 'active': True}
+        await bridge.broadcast()
+        assert older.messages[-1] == {'type': 'button_pressed'}
+        await bridge.detach(older)
+        await bridge.broadcast()
+        assert bridge.active_client is None and not bridge.clients
+    asyncio.run(scenario())
+
+
+def test_failed_socket_is_removed_without_replaying_a_possibly_delivered_click():
+    async def scenario():
+        bridge = module.Hardware()
+        older, newer = FakeSocket(), FakeSocket()
+        await bridge.attach(older)
+        await bridge.attach(newer)
+        newer.fail_send = True
+        await bridge.broadcast()
+        assert newer not in bridge.clients and bridge.active_client is older
+        assert {'type': 'button_pressed'} not in older.messages
+        await bridge.broadcast()
+        assert older.messages[-1] == {'type': 'button_pressed'}
+    asyncio.run(scenario())
+
+
+def test_gpio_callback_after_loop_shutdown_is_ignored():
     bridge = module.Hardware()
-    bridge.loop = type('Loop', (), {'is_closed': lambda self: False})()
-    ticks = iter([1.0, 1.01, 1.2])
-    monkeypatch.setattr(module.time, 'monotonic', lambda: next(ticks))
-    calls = []
-    def schedule(coroutine, loop):
-        coroutine.close()
-        calls.append(loop)
-    monkeypatch.setattr(module.asyncio, 'run_coroutine_threadsafe', schedule)
-    for _ in range(3):
+    loop = asyncio.new_event_loop()
+    bridge.loop = loop
+    loop.close()
+    bridge._pressed()
+    assert not bridge.tasks
+
+
+def test_a_queued_gpio_callback_cannot_survive_stop_and_restart(monkeypatch):
+    monkeypatch.delenv('GPIO_PIN', raising=False)
+    async def scenario():
+        bridge = module.Hardware()
+        await bridge.start()
         bridge._pressed()
-    assert len(calls) == 2
+        await bridge.stop()
+        await bridge.start()
+        socket = FakeSocket()
+        await bridge.attach(socket)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert socket.messages == [{'type': 'hardware_control', 'active': True}]
+        await bridge.stop()
+    asyncio.run(scenario())
+
+
+def test_websocket_ownership_messages_and_latest_consumer_integrate(config_file):
+    app, _ = fixture(config_file)
+    with TestClient(app, base_url='http://localhost:8080') as client:
+        with client.websocket_connect('ws://localhost:8080/api/hardware/events', headers={'Origin': 'http://localhost:8080'}) as older:
+            assert older.receive_json() == {'type': 'hardware_control', 'active': True}
+            with client.websocket_connect('ws://localhost:8080/api/hardware/events', headers={'Origin': 'http://localhost:8080'}) as newer:
+                assert older.receive_json() == {'type': 'hardware_control', 'active': False}
+                assert newer.receive_json() == {'type': 'hardware_control', 'active': True}
+                client.portal.call(app.state.hardware.broadcast)
+                assert newer.receive_json() == {'type': 'button_pressed'}
+            assert older.receive_json() == {'type': 'hardware_control', 'active': True}
+            client.portal.call(app.state.hardware.broadcast)
+            assert older.receive_json() == {'type': 'button_pressed'}
+
+
+def test_lifespan_releases_hardware_even_if_application_raises(config_file):
+    class Bridge:
+        started = False
+        stopped = False
+        async def start(self):
+            self.started = True
+        async def stop(self):
+            self.stopped = True
+    bridge = Bridge()
+    app, _ = fixture(config_file, hardware=bridge)
+    async def scenario():
+        with pytest.raises(RuntimeError, match='application failure'):
+            async with app.router.lifespan_context(app):
+                raise RuntimeError('application failure')
+        assert bridge.started and bridge.stopped
+    asyncio.run(scenario())
 
 
 def test_gpio_is_disabled_by_default(monkeypatch):

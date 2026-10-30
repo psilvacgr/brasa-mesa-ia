@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Maximize2, MessageCircle, Mic, MicOff, Minimize2, RotateCcw, ShoppingBag, Sparkles, UtensilsCrossed } from "lucide-react";
+import { LoaderCircle, Maximize2, MessageCircle, Mic, MicOff, Minimize2, RotateCcw, ShoppingBag, Sparkles, UtensilsCrossed } from "lucide-react";
+import type { MicrophoneState } from "@/lib/mesa/voice";
 import "./kiosk-stage.css";
 
 export type KioskStageProps = {
@@ -9,6 +10,7 @@ export type KioskStageProps = {
   table: string;
   voiceState: string;
   voiceClosing: boolean;
+  microphoneState: MicrophoneState;
   busy: boolean;
   ready: boolean;
   voiceConfigured: boolean;
@@ -33,15 +35,17 @@ const stateLabels: Record<string, string> = {
 };
 
 export function KioskStage({
-  assistantName, table, voiceState, voiceClosing, busy, ready, voiceConfigured,
+  assistantName, table, voiceState, voiceClosing, microphoneState, busy, ready, voiceConfigured,
   itemCount, onVoiceToggle, onMenu, onCart, onText, onNewSession,
   warning = false, onContinue, children,
 }: KioskStageProps) {
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenError, setFullscreenError] = useState("");
   const voiceActive = voiceState !== "idle" || voiceClosing;
-  const state = voiceClosing ? "closing" : busy && !voiceActive ? "thinking" : voiceState;
+  const state = voiceClosing ? "closing" : busy && !voiceActive ? "thinking" : voiceState === "listening" && microphoneState === "off" ? "idle" : voiceState;
   const status = !ready && !voiceActive ? "Preparando sua mesa…" : stateLabels[state] || stateLabels.idle;
+  const microphoneLabel = microphoneState === "starting" ? "Ativando microfone…" : microphoneState === "on" ? "Microfone ligado" : "Microfone desligado";
+  const microphoneEnabled = microphoneState !== "off";
   const heading = busy ? "Só um instante." : "Pode falar. Estou por aqui.";
 
   useEffect(() => {
@@ -86,18 +90,19 @@ export function KioskStage({
           <div className="kiosk-stage-orb"><div className="kiosk-stage-wave"><i/><i/><i/><i/><i/></div></div>
         </div>
         <div className="kiosk-stage-copy">
-          <p className="kiosk-stage-status" role="status"><span aria-hidden="true"/>{status}</p>
+          <p className="kiosk-stage-status" role="status"><span aria-hidden="true"/>{voiceActive && voiceState !== "listening" ? `${status} · ` : ""}{microphoneLabel}</p>
           {!voiceActive ? <h1>{heading}</h1> : null}
           {!voiceActive ? <p className="kiosk-stage-invitation">Toque abaixo para conversar{voiceConfigured ? " ou aperte o botão do totem." : " por texto."}</p> : null}
         </div>
         <button
           type="button"
-          className={`kiosk-stage-voice${voiceActive ? " is-active" : ""}`}
-          disabled={!voiceActive && (!ready || busy)}
+          className={`kiosk-stage-voice${microphoneEnabled ? " is-active" : ""}`}
+          disabled={!microphoneEnabled && (!ready || busy || voiceClosing)}
+          aria-pressed={voiceConfigured ? microphoneState === "on" : undefined}
           onClick={voiceActive || voiceConfigured ? onVoiceToggle : onText}
         >
-          {voiceActive ? <MicOff size={19} aria-hidden="true"/> : voiceConfigured ? <Mic size={20} aria-hidden="true"/> : <MessageCircle size={20} aria-hidden="true"/>}
-          {voiceActive ? "Encerrar conversa" : voiceConfigured ? `Conversar com a ${assistantName}` : "Conversar por texto"}
+          {microphoneState === "starting" ? <LoaderCircle size={19} className="spin" aria-hidden="true"/> : microphoneEnabled ? <MicOff size={19} aria-hidden="true"/> : voiceConfigured ? <Mic size={20} aria-hidden="true"/> : <MessageCircle size={20} aria-hidden="true"/>}
+          {microphoneEnabled ? "Desligar microfone" : voiceConfigured ? "Ligar microfone" : "Conversar por texto"}
         </button>
         {warning && onContinue ? <div className="kiosk-stage-warning" role="status"><span>Quer continuar por aqui?</span><button type="button" onClick={onContinue}>Continuar conversa</button></div> : null}
         {fullscreenError ? <p className="kiosk-stage-feedback" role="status">{fullscreenError}</p> : null}

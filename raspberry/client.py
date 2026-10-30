@@ -159,14 +159,26 @@ def permitted(method: str, path: str) -> bool:
 
 
 class Hardware:
+    DEBOUNCE_SECONDS = 0.2
+
     def __init__(self, pin=None):
         self.requested_pin = pin
         self.button, self.pin, self.loop = None, None, None
-        self.clients = set()
-        self.last_press = 0.0
+        self.clients = {}
+        self.active_client = None
+        self.control_lock = asyncio.Lock()
+        self.last_press = None
+        self.tasks = set()
+        self.generation = 0
 
     async def start(self):
+        # A lifespan may be entered twice by a host. Never register two GPIO
+        # callbacks or reserve the same line twice.
+        if self.loop is not None:
+            return
         self.loop = asyncio.get_running_loop()
+        self.generation += 1
+        self.last_press = None
         raw = os.getenv('GPIO_PIN', '').strip()
         pin = int(raw) if raw.isdecimal() else self.requested_pin
         if raw and not raw.isdecimal():
@@ -178,36 +190,111 @@ class Hardware:
             if type(pin) is not int or not 2 <= pin <= 27:
                 raise ValueError()
             from gpiozero import Button
-            self.button = Button(pin, pull_up=True, bounce_time=0.05)
+            self.button = Button(pin, pull_up=True, bounce_time=self.DEBOUNCE_SECONDS)
             self.pin = pin
+            # when_pressed is an edge, unlike when_held: holding the button
+            # cannot generate repeated toggles.
             self.button.when_pressed = self._pressed
-        except Exception:
+        except Exception as error:
+            if self.button is not None:
+                with contextlib.suppress(Exception):
+                    self.button.close()
             self.button, self.pin = None, None
-            print('GPIO indisponível: confira a pinagem da tela e as permissões do usuário.', flush=True)
+            if isinstance(error, ImportError):
+                message = 'instale python3-gpiozero e python3-lgpio do sistema.'
+            elif isinstance(error, PermissionError):
+                message = 'sem permissão para o GPIO; confira o grupo gpio e os dispositivos /dev/gpiochip* e /dev/gpiomem.'
+            else:
+                message = 'confira a pinagem da tela, a disponibilidade do pino e as permissões do grupo gpio.'
+            print(f'GPIO indisponível: {message} O controle pela tela continua disponível.', flush=True)
 
     def _pressed(self):
+        # gpiozero invokes callbacks on its worker thread. Schedule all state
+        # changes and WebSocket I/O on the application's loop.
+        loop = self.loop
+        if loop is not None and not loop.is_closed():
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self._schedule_press, self.generation)
+
+    def _schedule_press(self, generation):
+        if generation != self.generation or self.loop is None or self.loop.is_closed():
+            return
         stamp = time.monotonic()
-        if stamp - self.last_press < 0.15:
+        if self.last_press is not None and stamp - self.last_press < self.DEBOUNCE_SECONDS:
             return
         self.last_press = stamp
-        if self.loop and not self.loop.is_closed():
-            asyncio.run_coroutine_threadsafe(self.broadcast(), self.loop)
+        task = self.loop.create_task(self.broadcast())
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def _control(self, connection, active):
+        try:
+            await connection.send_json({'type': 'hardware_control', 'active': active})
+            return True
+        except Exception:
+            self.clients.pop(connection, None)
+            return False
+
+    async def _promote(self):
+        self.active_client = None
+        while self.clients:
+            candidate = next(reversed(self.clients))
+            if await self._control(candidate, True):
+                self.active_client = candidate
+                return
+
+    async def attach(self, connection):
+        async with self.control_lock:
+            if connection in self.clients:
+                return
+            previous = self.active_client
+            self.clients[connection] = None
+            # Keep the older socket connected: forcibly closing it would make
+            # an automatic reconnect repeatedly steal control from the kiosk.
+            if previous is not None:
+                await self._control(previous, False)
+            await self._promote()
+
+    async def detach(self, connection):
+        async with self.control_lock:
+            self.clients.pop(connection, None)
+            if connection is self.active_client:
+                await self._promote()
 
     async def broadcast(self):
-        for connection in list(self.clients):
+        async with self.control_lock:
+            connection = self.active_client
+            if connection is None:
+                return
             try:
                 await connection.send_json({'type': 'button_pressed'})
             except Exception:
-                self.clients.discard(connection)
+                self.clients.pop(connection, None)
+                # Do not replay this click: a failed send may already have
+                # reached its browser. The next click uses the surviving tab.
+                await self._promote()
 
     async def stop(self):
-        if self.button:
-            self.button.close()
+        # Disable queued callbacks before releasing the pin or sockets.
+        self.loop = None
+        self.generation += 1
+        if self.button is not None:
+            with contextlib.suppress(Exception):
+                self.button.when_pressed = None
+                self.button.close()
         self.button = None
-        for connection in list(self.clients):
+        self.pin = None
+        for task in self.tasks:
+            task.cancel()
+        if self.tasks:
+            await asyncio.gather(*self.tasks, return_exceptions=True)
+        self.tasks.clear()
+        connections = list(self.clients)
+        self.clients.clear()
+        self.active_client = None
+        for connection in connections:
             with contextlib.suppress(Exception):
                 await connection.close()
-        self.clients.clear()
 
 
 PAIRING_PAGE = '''<!doctype html><html lang="pt-BR"><head><meta name="viewport" content="width=device-width, initial-scale=1"><meta charset="utf-8"><title>Parear totem · Brasa</title><style>body{font:17px system-ui;background:#f8f8f5;color:#242923;max-width:560px;margin:12vh auto;padding:24px}h1{color:#d6552e}code{display:block;background:white;padding:16px;border-radius:10px;overflow-wrap:anywhere}p{line-height:1.7}</style></head><body><h1>Vamos conectar esta mesa.</h1><p>Peça ao administrador um código temporário em <strong>Configurações → Totens do restaurante</strong>.</p><p>No terminal do Raspberry, na pasta do cliente, execute:</p><code>./.venv/bin/python client.py pair --server https://SEU-DOMINIO</code><p>Digite o código quando solicitado e reinicie o serviço. O pacote não contém chave OpenAI nem senha administrativa.</p></body></html>'''
@@ -230,10 +317,12 @@ def create_app(config_path: Optional[Path] = None, web_path: Optional[Path] = No
     @asynccontextmanager
     async def lifespan(app):
         await bridge.start()
-        async with httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(45, connect=10), follow_redirects=False, trust_env=False) as upstream:
-            app.state.upstream = upstream
-            yield
-        await bridge.stop()
+        try:
+            async with httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(45, connect=10), follow_redirects=False, trust_env=False) as upstream:
+                app.state.upstream = upstream
+                yield
+        finally:
+            await bridge.stop()
 
     app = FastAPI(title='Brasa · Cliente de mesa', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.hardware = bridge
@@ -351,14 +440,14 @@ def create_app(config_path: Optional[Path] = None, web_path: Optional[Path] = No
             await websocket.close(code=1008)
             return
         await websocket.accept()
-        bridge.clients.add(websocket)
+        await bridge.attach(websocket)
         try:
             while True:
                 await websocket.receive_text()
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
-            bridge.clients.discard(websocket)
+            await bridge.detach(websocket)
 
     @app.get('/{asset_path:path}')
     async def static(asset_path: str):

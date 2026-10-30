@@ -28,6 +28,8 @@ function fixture(onAction = async () => result()) {
     onPresentation: frame => frames.push(frame === null ? null : structuredClone(frame)),
   });
   client.channel = { readyState: 'open', send: data => sent.push(JSON.parse(data)), close() {} };
+  client.microphoneWanted = true;
+  client.setMicrophoneState('on');
   client.setState('listening');
   return { client, actions, errors, messages, states, frames, sent };
 }
@@ -52,6 +54,22 @@ async function prepare(f) {
 const presentationRequests = f => f.sent.filter(e => e.type === 'response.create' && e.response?.metadata?.mesa_presentation_id);
 const visibleFrames = f => f.frames.filter(frame => frame !== null);
 const visualFields = frame => frame && ({ product_id: frame.product_id, view: frame.view, ingredient_index: frame.ingredient_index });
+
+test('microphone mute preserves the product presentation and its spoken response',async()=>{
+  const f=fixture();const request=await prepare(f);
+  event(f,{type:'response.created',response:{id:'presentation-playing',metadata:request.response.metadata}});
+  event(f,{type:'output_audio_buffer.started',response_id:'presentation-playing'});
+  const run=f.client.presentation;
+  await f.client.setMicrophoneEnabled(false);
+  assert.equal(f.client.microphoneState,'off');assert.equal(f.client.presentation,run);
+  assert.equal(f.client.outputPlaying,true);assert.equal(f.client.activeResponse,'presentation-playing');
+  assert.deepEqual(visibleFrames(f).map(visualFields),[visualFields(steps[0])]);
+  assert.ok(!f.sent.some(e=>e.type==='output_audio_buffer.clear'||e.type==='response.cancel'));
+  event(f,{type:'response.done',response:{id:'presentation-playing',status:'completed',output:[]}});
+  event(f,{type:'output_audio_buffer.stopped',response_id:'presentation-playing'});
+  assert.equal(presentationRequests(f).length,2);assert.equal(f.client.presentation.index,1);
+  f.client.stop();
+});
 
 function bind(f, request, id = 'segment-0', generation = f.client.generation) {
   assert.ok(request, 'a controlled presentation response must have been requested');

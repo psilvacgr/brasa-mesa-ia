@@ -9,6 +9,7 @@
  */
 import type { PresentationFrame, PresentationPlan } from "./presentation";
 export type VoiceState = "connecting" | "listening" | "thinking" | "speaking" | "idle";
+export type MicrophoneState = "off" | "starting" | "on";
 export type VoiceTranscript = {
   role: "user" | "assistant";
   text: string;
@@ -25,6 +26,7 @@ export type VoiceClientOptions = {
   onEvent?: (event?: VoiceEvent) => void;
   onAction: (name: string, args: Record<string, unknown>) => Promise<unknown>;
   onState: (state: VoiceState) => void;
+  onMicrophoneState?: (state: MicrophoneState) => void;
   onTranscript: (transcript: VoiceTranscript) => void;
   onPresentation?: (frame: PresentationFrame | null) => void;
   onError: (message: string) => void;
@@ -44,6 +46,7 @@ type RealtimeEvent = {
   call_id?: string;
   arguments?: string;
   error?: { code?: string; message?: string };
+  session?: { audio?: { input?: { turn_detection?: Record<string, unknown> | null } } };
   response?: {
     id?: string;
     status?: string;
@@ -107,6 +110,21 @@ export class VoiceClient {
   private peer: RTCPeerConnection | null = null;
   private channel: RTCDataChannel | null = null;
   private microphone: MediaStream | null = null;
+  private microphoneStatus: MicrophoneState = "off";
+  private microphoneWanted = false;
+  private microphoneVersion = 0;
+  private microphoneWork: Promise<void> = Promise.resolve();
+  private microphoneDetach: Promise<void> = Promise.resolve();
+  private microphoneSender: RTCRtpSender | null = null;
+  private microphoneDeviceId: string | undefined;
+  // Replaced by the actual server configuration when session.created arrives.
+  // These are the existing personality defaults, not a new pause policy.
+  private turnDetection: Record<string, unknown> = {
+    type: "server_vad", threshold: 0.55, prefix_padding_ms: 400,
+    silence_duration_ms: 1000, create_response: true, interrupt_response: true,
+  };
+  private inputClear: { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  private inputResetFailed = false;
   private remoteAudio: HTMLAudioElement | null = null;
   private remoteStreams = new Set<MediaStream>();
   private startup: Promise<void> | null = null;
@@ -119,10 +137,18 @@ export class VoiceClient {
   private outputPlaying = false;
   private inputSpeaking = false;
   private pendingReply = false;
+  private pendingReplyTurn: number | null = null;
   private pendingTools = 0;
   private toolQueue: Promise<void> = Promise.resolve();
   private pendingCalls = new Map<string, ToolCall[]>();
   private responseTurns = new Map<string, number>();
+  private requestedResponseTurn: number | null = null;
+  private audioItems = new Set<string>();
+  private stoppedAudioItems = new Set<string>();
+  private committedAudioItems = new Set<string>();
+  private discardedAudioItems = new Set<string>();
+  private discardedAudioTurns = new Set<number>();
+  private deletedAudioItems = new Set<string>();
   private seenCalls = new Set<string>();
   private transcripts = new Map<string, TranscriptRecord>();
   private transcriptSequence = 0;
@@ -148,6 +174,50 @@ export class VoiceClient {
     this.options = options;
   }
 
+  get microphoneState(): MicrophoneState { return this.microphoneStatus; }
+
+  /** Both the GPIO and screen button use this single capture state. */
+  toggleMicrophone(): Promise<void> {
+    return this.setMicrophoneEnabled(!this.microphoneWanted);
+  }
+
+  async setMicrophoneEnabled(enabled: boolean): Promise<void> {
+    if (!enabled) {
+      // Track.stop is synchronous: do not wait for an in-flight permission
+      // prompt, SDP exchange or replaceTrack before stopping local capture.
+      this.microphoneWanted = false;
+      this.microphoneVersion += 1;
+      this.stopCapture();
+      this.discardUnfinishedAudio();
+      this.setMicrophoneState("off");
+      if (this.channel?.readyState === "open") this.resetInputBuffer();
+      return;
+    }
+    if (this.closingOrder) return;
+    if (this.microphoneWanted) {
+      await this.microphoneWork;
+      return;
+    }
+    if (this.state === "idle" && !this.startup) {
+      await this.start();
+      return;
+    }
+    this.microphoneWanted = true;
+    const version = ++this.microphoneVersion;
+    this.setMicrophoneState("starting");
+    try {
+      await this.acquireMicrophone(this.generation, version);
+    } catch (error) {
+      if (this.microphoneVersion !== version) return;
+      this.microphoneWanted = false;
+      this.stopCapture();
+      this.setMicrophoneState("off");
+      const message = this.errorMessage(error);
+      this.options.onError(message);
+      throw new Error(message);
+    }
+  }
+
   /** Resolves when the event channel is ready. Permission is requested here. */
   start(): Promise<void> {
     if (this.startup) return this.startup;
@@ -157,6 +227,9 @@ export class VoiceClient {
     const controller = new AbortController();
     this.controller = controller;
     this.setState("connecting");
+    this.microphoneWanted = true;
+    const microphoneVersion = ++this.microphoneVersion;
+    this.setMicrophoneState("starting");
 
     let deadline: ReturnType<typeof setTimeout>;
     const cancelled = new Promise<never>((_, reject) => {
@@ -169,7 +242,7 @@ export class VoiceClient {
     const failed = new Promise<never>((_, reject) => { this.startupReject = reject; });
     const work = (async () => {
       try {
-        await Promise.race([this.connect(generation, controller.signal), timeout, cancelled, failed]);
+        await Promise.race([this.connect(generation, controller.signal, microphoneVersion), timeout, cancelled, failed]);
         if (!this.isCurrent(generation)) return;
         this.startupReject = null;
         if (!this.responseRequested && !this.activeResponse) this.setState("listening");
@@ -217,6 +290,7 @@ export class VoiceClient {
       id, type: "message", role: "user", content: [{ type: "input_text", text: clean }],
     }});
     this.pendingReply = true;
+    this.pendingReplyTurn = this.latestUserTurn;
     this.flushReply();
   }
 
@@ -243,9 +317,10 @@ export class VoiceClient {
     };
     this.closingOrder = closing;
     // Ending the local tracks cannot cut the remote assistant's media track.
-    this.microphone?.getTracks().forEach(track => track.stop());
-    this.microphone = null;
-    for (const sender of this.peer?.getSenders() ?? []) sender.track?.stop();
+    this.microphoneWanted = false;
+    this.microphoneVersion += 1;
+    this.stopCapture();
+    this.setMicrophoneState("off");
     this.inputSpeaking = false;
     this.emitActivity("input_audio_buffer.speech_stopped");
     this.emitActivity("session.closing");
@@ -267,6 +342,17 @@ export class VoiceClient {
   stop(): void {
     this.cancelPresentation(false);
     this.generation += 1;
+    this.microphoneWanted = false;
+    this.microphoneVersion += 1;
+    this.stopCapture();
+    this.microphoneSender = null;
+    this.setMicrophoneState("off");
+    if (this.inputClear) {
+      clearTimeout(this.inputClear.timer);
+      this.inputClear.resolve();
+      this.inputClear = null;
+    }
+    this.inputResetFailed = false;
     this.controller?.abort();
     this.controller = null;
     this.startupReject = null;
@@ -306,10 +392,18 @@ export class VoiceClient {
     this.outputPlaying = false;
     this.inputSpeaking = false;
     this.pendingReply = false;
+    this.pendingReplyTurn = null;
     this.pendingTools = 0;
     this.toolQueue = Promise.resolve();
     this.pendingCalls.clear();
     this.responseTurns.clear();
+    this.requestedResponseTurn = null;
+    this.audioItems.clear();
+    this.stoppedAudioItems.clear();
+    this.committedAudioItems.clear();
+    this.discardedAudioItems.clear();
+    this.discardedAudioTurns.clear();
+    this.deletedAudioItems.clear();
     this.seenCalls.clear();
     this.transcripts.clear();
     this.transcriptSequence = 0;
@@ -332,21 +426,165 @@ export class VoiceClient {
     this.setState("idle");
   }
 
-  private async connect(generation: number, signal: AbortSignal): Promise<void> {
+  private setMicrophoneState(state: MicrophoneState): void {
+    if (this.microphoneStatus === state) return;
+    this.microphoneStatus = state;
+    this.options.onMicrophoneState?.(state);
+  }
+
+  private stopCapture(): void {
+    const microphone = this.microphone;
+    this.microphone = null;
+    for (const track of microphone?.getTracks() ?? []) {
+      track.enabled = false;
+      track.onended = null;
+      track.stop();
+    }
+    const sender = this.microphoneSender;
+    if (sender) {
+      sender.track?.stop();
+      // Stopped tracks cannot capture or send even while detachment resolves.
+      this.microphoneDetach = sender.replaceTrack(null).catch(() => { /* peer may be closing */ });
+    }
+  }
+
+  private acquireMicrophone(generation: number, version: number): Promise<void> {
+    const current = () => this.isCurrent(generation) && this.microphoneVersion === version && this.microphoneWanted && !this.closingOrder;
+    const work = this.microphoneWork.catch(() => {}).then(async () => {
+      if (!current()) return;
+      if (this.inputResetFailed) this.resetInputBuffer();
+      if (this.inputClear) await this.inputClear.promise;
+      if (!current()) return;
+      const microphone = await navigator.mediaDevices.getUserMedia({ audio: {
+        echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+        ...(this.microphoneDeviceId ? { deviceId: { exact: this.microphoneDeviceId } } : {}),
+      }, video: false });
+      const track = microphone.getAudioTracks()[0];
+      for (const captured of microphone.getTracks()) captured.enabled = false;
+      if (!current()) {
+        microphone.getTracks().forEach(captured => captured.stop());
+        return;
+      }
+      if (!track || track.readyState === "ended") {
+        microphone.getTracks().forEach(captured => captured.stop());
+        throw new Error("Não foi possível iniciar a captura do microfone. Confira o dispositivo e tente novamente.");
+      }
+      this.microphone = microphone;
+      this.microphoneDeviceId = track.getSettings?.().deviceId || this.microphoneDeviceId;
+      track.onended = () => {
+        if (!current() || this.microphone !== microphone) return;
+        void this.setMicrophoneEnabled(false);
+        this.options.onError("O microfone foi desconectado. Confira o dispositivo e toque para ligá-lo novamente.");
+      };
+      if (this.channel?.readyState === "open") {
+        // RTP and control messages use different transports. Clear once more
+        // immediately before reattaching, after any late old RTP/permission wait.
+        this.resetInputBuffer();
+        if (this.inputClear) await this.inputClear.promise;
+      }
+      if (!current()) {
+        microphone.getTracks().forEach(captured => captured.stop());
+        return;
+      }
+      await this.microphoneDetach;
+      if (!current()) {
+        microphone.getTracks().forEach(captured => captured.stop());
+        return;
+      }
+      if (this.microphoneSender) await this.microphoneSender.replaceTrack(track);
+      if (!current()) {
+        microphone.getTracks().forEach(captured => captured.stop());
+        return;
+      }
+      if (this.channel?.readyState === "open") {
+        this.send({ type: "session.update", session: { type: "realtime", audio: { input: { turn_detection: this.turnDetection } } } });
+        this.enableAttachedCapture();
+      }
+    });
+    this.microphoneWork = work;
+    return work;
+  }
+
+  private enableAttachedCapture(): void {
+    const track = this.microphone?.getAudioTracks()[0];
+    if (!this.microphoneWanted || !track || track.readyState === "ended" || this.microphoneSender?.track !== track || this.channel?.readyState !== "open" || this.inputClear || this.closingOrder) return;
+    track.enabled = true;
+    this.setMicrophoneState("on");
+  }
+
+  private resetInputBuffer(): void {
+    this.send({ type: "session.update", session: { type: "realtime", audio: { input: { turn_detection: null } } } });
+    if (this.inputClear) return;
+    let resolve!: () => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });
+    // Muting never waits for the network. A later unmute does wait for this
+    // acknowledgement, so packets buffered before mute cannot be reused.
+    void promise.catch(() => {});
+    const timer = setTimeout(() => {
+      if (this.inputClear?.promise !== promise) return;
+      this.inputClear = null;
+      this.inputResetFailed = true;
+      reject(new Error("O servidor não confirmou a limpeza do áudio. O microfone continua desligado; tente ligá-lo novamente."));
+    }, 5000);
+    this.inputClear = { promise, resolve, reject, timer };
+    this.send({ type: "input_audio_buffer.clear" });
+  }
+
+  private discardUnfinishedAudio(): void {
+    const item = this.latestUserItem;
+    if (this.audioItems.has(item) && !(this.stoppedAudioItems.has(item) && this.committedAudioItems.has(item))) {
+      this.discardedAudioItems.add(item);
+      this.discardedAudioTurns.add(this.latestUserTurn);
+      this.latestUserText = "";
+      this.latestUserFinal = false;
+      const record = this.transcripts.get(`user:${item}:0`);
+      if (record) this.updateTranscript("user", item, 0, record.text, true, undefined, { interrupted: true });
+      if (this.committedAudioItems.has(item)) this.deleteDiscardedAudio(item);
+    }
+    this.inputSpeaking = false;
+  }
+
+  private deleteDiscardedAudio(item: string): void {
+    if (this.deletedAudioItems.has(item)) return;
+    this.deletedAudioItems.add(item);
+    this.send({ type: "conversation.item.delete", item_id: item });
+  }
+
+  private acceptsAudioItem(item: string): boolean {
+    return !this.discardedAudioItems.has(item) &&
+      (this.microphoneStatus === "on" || this.committedAudioItems.has(item));
+  }
+
+  private rejectAudioItem(item?: string): void {
+    if (!item) return;
+    this.discardedAudioItems.add(item);
+    let turn = this.userItemTurns.get(item);
+    if (turn === undefined) {
+      // A speech-start/commit already in transit can arrive after track.stop.
+      // Give it a rejected turn rather than attributing its tools to the last
+      // valid order request. Existing responses keep their recorded turn.
+      if (!this.discardedAudioTurns.has(this.latestUserTurn)) {
+        this.latestUserTurn += 1;
+        this.latestUserItem = item;
+        this.latestUserText = "";
+        this.latestUserFinal = false;
+      }
+      turn = this.latestUserTurn;
+      this.userItemTurns.set(item, turn);
+    }
+    this.discardedAudioTurns.add(turn);
+  }
+
+  private async connect(generation: number, signal: AbortSignal, microphoneVersion: number): Promise<void> {
     if (typeof window === "undefined" || !window.isSecureContext) {
       throw new Error("O microfone precisa de HTTPS ou de localhost no próprio Raspberry.");
     }
     if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === "undefined") {
       throw new Error("Este navegador não oferece o acesso de voz necessário. Use o Chromium atualizado do totem.");
     }
-    const microphone = await navigator.mediaDevices.getUserMedia({ audio: {
-      echoCancellation: true, noiseSuppression: true, autoGainControl: true,
-    }, video: false });
-    if (!this.isCurrent(generation)) {
-      microphone.getTracks().forEach(track => track.stop());
-      return;
-    }
-    this.microphone = microphone;
+    await this.acquireMicrophone(generation, microphoneVersion);
+    if (!this.isCurrent(generation)) return;
     const tokenResponse = await fetch("/api/voice/token", {
       method: "POST", headers: { "Content-Type": "application/json" },
       credentials: "same-origin", cache: "no-store", signal,
@@ -382,7 +620,11 @@ export class VoiceClient {
         this.fail("O navegador bloqueou o som. Toque em iniciar atendimento na tela ou configure o áudio do modo quiosque.", generation);
       });
     };
-    for (const track of microphone.getAudioTracks()) peer.addTrack(track, microphone);
+    const microphone = this.microphone;
+    const track = microphone?.getAudioTracks()[0];
+    this.microphoneSender = track && microphone
+      ? peer.addTrack(track, microphone)
+      : peer.addTransceiver("audio", { direction: "sendrecv" }).sender;
     peer.onconnectionstatechange = () => {
       if (!this.isCurrent(generation)) return;
       if (peer.connectionState === "failed" || peer.connectionState === "closed") {
@@ -401,6 +643,8 @@ export class VoiceClient {
     const opened = new Promise<void>((resolve, reject) => {
       channel.onopen = () => {
         if (!this.isCurrent(generation)) { resolve(); return; }
+        if (this.microphoneWanted) this.enableAttachedCapture();
+        else this.resetInputBuffer();
         this.emitActivity("session.open");
         // Session instructions on the backend describe the opening greeting.
         this.pendingReply = true;
@@ -447,33 +691,65 @@ export class VoiceClient {
   private handleEvent(event: RealtimeEvent, generation: number): void {
     if (!this.isCurrent(generation)) return;
     switch (event.type) {
+      case "session.created":
+      case "session.updated": {
+        const detection = event.session?.audio?.input?.turn_detection;
+        if (detection && (detection.type === "server_vad" || detection.type === "semantic_vad")) this.turnDetection = { ...detection };
+        break;
+      }
+      case "input_audio_buffer.cleared": {
+        if (this.inputClear) {
+          const pending = this.inputClear;
+          this.inputClear = null;
+          this.inputResetFailed = false;
+          clearTimeout(pending.timer);
+          pending.resolve();
+        }
+        break;
+      }
       case "input_audio_buffer.speech_started":
         if (this.closingOrder) break;
+        if (this.microphoneStatus !== "on") {
+          this.rejectAudioItem(event.item_id);
+          break;
+        }
+        if (event.item_id && this.discardedAudioItems.has(event.item_id)) break;
         this.cancelPresentation(true);
         this.interruptAssistantResponses();
         this.inputSpeaking = true;
         this.beginUserTurn(event.item_id);
+        this.audioItems.add(this.latestUserItem);
         this.emitActivity(event.type);
         this.setState("listening");
         break;
       case "input_audio_buffer.speech_stopped":
-        if (this.closingOrder) break;
+        if (this.closingOrder || this.microphoneStatus !== "on" || this.discardedAudioItems.has(event.item_id ?? this.latestUserItem)) break;
         this.inputSpeaking = false;
+        this.stoppedAudioItems.add(event.item_id ?? this.latestUserItem);
         this.emitActivity(event.type);
         this.setState("thinking");
         break;
       case "input_audio_buffer.committed":
-        if (event.item_id) this.commitUserItem(event.item_id);
+        if (event.item_id) {
+          if (!this.acceptsAudioItem(event.item_id)) {
+            this.rejectAudioItem(event.item_id);
+            this.deleteDiscardedAudio(event.item_id);
+            break;
+          }
+          this.commitUserItem(event.item_id);
+          this.audioItems.add(event.item_id);
+          this.committedAudioItems.add(event.item_id);
+        }
         break;
       case "conversation.item.input_audio_transcription.delta": {
-        if (!event.item_id || !event.delta || !this.acceptTranscriptEvent(event)) break;
+        if (!event.item_id || !this.acceptsAudioItem(event.item_id) || !event.delta || !this.acceptTranscriptEvent(event)) break;
         const record = this.ensureTranscript("user", event.item_id, event.content_index ?? 0);
         if (!record.final) this.updateTranscript("user", event.item_id, event.content_index ?? 0, record.text + event.delta, false);
         this.emitActivity(event.type);
         break;
       }
       case "conversation.item.input_audio_transcription.completed": {
-        if (!event.item_id || !this.acceptTranscriptEvent(event)) break;
+        if (!event.item_id || !this.acceptsAudioItem(event.item_id) || !this.acceptTranscriptEvent(event)) break;
         const text = event.transcript?.trim() ?? "";
         // Transcription completion is asynchronous and may arrive out of order.
         // It may update its own bubble, never authorize a different user turn.
@@ -489,7 +765,7 @@ export class VoiceClient {
         break;
       }
       case "conversation.item.input_audio_transcription.failed": {
-        if (!event.item_id || !this.acceptTranscriptEvent(event)) break;
+        if (!event.item_id || !this.acceptsAudioItem(event.item_id) || !this.acceptTranscriptEvent(event)) break;
         const record = this.ensureTranscript("user", event.item_id, event.content_index ?? 0);
         if (!record.final) this.updateTranscript("user", event.item_id, event.content_index ?? 0, record.text, true, undefined, { failed: true });
         if (event.item_id === this.latestUserItem) { this.latestUserText = ""; this.latestUserFinal = false; }
@@ -521,7 +797,13 @@ export class VoiceClient {
           break;
         }
         this.activeResponse = event.response?.id ?? "active";
-        this.responseTurns.set(this.activeResponse, this.latestUserTurn);
+        this.responseTurns.set(this.activeResponse, this.requestedResponseTurn ?? this.latestUserTurn);
+        this.requestedResponseTurn = null;
+        if (this.discardedAudioTurns.has(this.responseTurns.get(this.activeResponse)!) && !(this.closingOrder && event.response?.metadata?.mesa_close_id === this.closingOrder.nonce)) {
+          this.send({ type: "response.cancel", response_id: this.activeResponse });
+          this.responseRequested = false;
+          break;
+        }
         if (!this.responseTranscriptSequences.has(this.activeResponse)) this.responseTranscriptSequences.set(this.activeResponse, ++this.transcriptSequence);
         const closing = this.closingOrder;
         if (closing?.requestPending && event.response?.metadata?.mesa_close_id === closing.nonce) {
@@ -674,6 +956,7 @@ export class VoiceClient {
         if (code.includes("active_response")) {
           // A server-VAD response won the race with a manual continuation.
           this.responseRequested = false;
+          this.requestedResponseTurn = null;
           this.cancelPresentation(false);
           if (this.closingOrder) {
             this.closingOrder.responseId = null;
@@ -704,6 +987,7 @@ export class VoiceClient {
         if (!this.isCurrent(generation)) return;
         let output: unknown;
         try {
+          if (this.discardedAudioTurns.has(userTurn)) throw new Error("O microfone foi desligado durante essa fala. Nenhuma ação foi executada; aguarde uma nova fala completa.");
           if (!ALLOWED_ACTIONS.has(call.name)) throw new Error("Ação não permitida neste atendimento.");
           if (call.arguments.length > 16_000) throw new Error("A solicitação excedeu o limite do atendimento.");
           const decoded: unknown = JSON.parse(call.arguments);
@@ -717,6 +1001,7 @@ export class VoiceClient {
             if (!confirmation) throw new Error("A confirmação ainda não foi transcrita. Peça ao cliente para repetir ou confirmar na tela.");
             args.confirmation_text = confirmation;
           }
+          if (this.discardedAudioTurns.has(userTurn)) throw new Error("A fala foi descartada ao desligar o microfone. Nenhuma ação foi executada.");
           if (this.closingOrder && call.name !== "call_waiter") throw new Error("O pedido já foi enviado. A assistente está encerrando o atendimento.");
           output = await this.options.onAction(call.name, args);
           if (!this.isCurrent(generation)) return;
@@ -731,9 +1016,12 @@ export class VoiceClient {
           type: "function_call_output", call_id: call.call_id, output: JSON.stringify(output ?? { ok: true }),
         }});
       }
-      if (!this.isCurrent(generation)) return;
+      if (!this.isCurrent(generation) || this.discardedAudioTurns.has(userTurn)) return;
       // A late visual result must not restart a tour after a new user turn.
-      if (userTurn === this.latestUserTurn || unique.some(call => call.name !== "present_products")) this.pendingReply = true;
+      if (userTurn === this.latestUserTurn || unique.some(call => call.name !== "present_products")) {
+        this.pendingReply = true;
+        this.pendingReplyTurn = userTurn;
+      }
     }).catch(() => {
       if (this.isCurrent(generation)) this.options.onError("Não foi possível atualizar o pedido pela voz. Use os controles na tela.");
     }).finally(() => {
@@ -745,7 +1033,7 @@ export class VoiceClient {
 
   private async waitForCurrentTranscript(turn: number, generation: number): Promise<string> {
     for (let attempt = 0; attempt < 15; attempt += 1) {
-      if (!this.isCurrent(generation) || this.latestUserTurn !== turn) return "";
+      if (!this.isCurrent(generation) || this.latestUserTurn !== turn || this.discardedAudioTurns.has(turn)) return "";
       if (this.latestUserFinal && this.latestUserText.trim()) return this.latestUserText;
       await new Promise<void>(resolve => setTimeout(resolve, 100));
     }
@@ -757,6 +1045,13 @@ export class VoiceClient {
     if (this.presentation && this.outputPlaying) return;
     this.pendingReply = false;
     this.responseRequested = true;
+    this.requestedResponseTurn = this.presentation?.turn ?? this.pendingReplyTurn ?? this.latestUserTurn;
+    this.pendingReplyTurn = null;
+    if (!this.closingOrder && this.discardedAudioTurns.has(this.requestedResponseTurn)) {
+      this.responseRequested = false;
+      this.requestedResponseTurn = null;
+      return;
+    }
     this.setState("thinking");
     const closing = this.closingOrder;
     if (closing) {
@@ -900,6 +1195,9 @@ export class VoiceClient {
         this.transcripts.set(`user:${itemId}:0`, record);
       }
       this.userItemTurns.set(itemId, this.latestUserTurn);
+      if (this.audioItems.has(pending)) this.audioItems.add(itemId);
+      if (this.stoppedAudioItems.has(pending)) this.stoppedAudioItems.add(itemId);
+      if (this.discardedAudioItems.has(pending)) this.discardedAudioItems.add(itemId);
       this.latestUserItem = itemId;
       return;
     }

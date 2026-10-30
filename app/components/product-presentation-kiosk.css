@@ -1,3 +1,9 @@
+.presentation-microphone { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; width: 100%; }
+.presentation-microphone > span { color: #747c6c; font-size: 12px; }
+.presentation-microphone > button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 10px 13px; border: 1px solid #dddcd1; border-radius: 12px; background: #fffdf8; color: #65695e; font-size: 12px; }
+.presentation-microphone > button:hover { background: #f0eee4; }
+.presentation-microphone > button[aria-pressed="true"] { border-color: #e4b48d; color: #995c33; }
+
 .presentation-overlay.presentation-kiosk {
   padding: 0;
   background: #faf8f2;

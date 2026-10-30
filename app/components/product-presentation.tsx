@@ -1,14 +1,15 @@
 import { useEffect, useRef } from "react";
-import { ArrowLeft, ArrowRight, Check, Flame, MicOff, Volume2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Flame, LoaderCircle, Mic, MicOff, Volume2, X } from "lucide-react";
 import type { PresentationFrame } from "@/lib/mesa/presentation";
+import type { MicrophoneState } from "@/lib/mesa/voice";
 import { ingredientLabelLines, ingredientShape, type IngredientShape } from "@/lib/mesa/burger-layers";
 import "./product-presentation-kiosk.css";
 
 type PresentationProduct = { id:string; name:string; category:"burger"|"drink"; ingredients:string[]; image:string; description:string; price_cents:number; promo_price_cents?:number|null };
-type Props = { product:PresentationProduct; frame:PresentationFrame; live:boolean; assistantName:string; step:number; stepCount:number; onStep:(step:number)=>void; onClose:()=>void; kiosk?:boolean };
+type Props = { product:PresentationProduct; frame:PresentationFrame; live:boolean; assistantName:string; step:number; stepCount:number; onStep:(step:number)=>void; onClose:()=>void; kiosk?:boolean; microphoneState?:MicrophoneState; onMicrophoneToggle?:()=>void; microphoneDisabled?:boolean };
 const currency = new Intl.NumberFormat("pt-BR", {style:"currency", currency:"BRL"});
 
-export function ProductPresentation({product,frame,live,assistantName,step,stepCount,onStep,onClose,kiosk=false}:Props) {
+export function ProductPresentation({product,frame,live,assistantName,step,stepCount,onStep,onClose,kiosk=false,microphoneState="off",onMicrophoneToggle,microphoneDisabled=false}:Props) {
   const panel = useRef<HTMLElement>(null), close = useRef<HTMLButtonElement>(null), dismiss = useRef(onClose);
   dismiss.current = onClose;
   useEffect(() => {
@@ -29,6 +30,9 @@ export function ProductPresentation({product,frame,live,assistantName,step,stepC
   }, []);
   const layers = frame.view === "layers" && product.category === "burger";
   const active = layers && frame.ingredient_index !== null && product.ingredients[frame.ingredient_index] ? frame.ingredient_index : null;
+  const microphoneEnabled = microphoneState !== "off";
+  const microphoneLabel = microphoneState === "starting" ? "Ativando microfone…" : microphoneState === "on" ? "Microfone ligado" : "Microfone desligado";
+  const microphoneControl = live && onMicrophoneToggle ? <div className="presentation-microphone"><span role="status">{microphoneLabel}</span><button type="button" onClick={onMicrophoneToggle} aria-pressed={microphoneState === "on"} disabled={!microphoneEnabled && microphoneDisabled}>{microphoneState === "starting" ? <LoaderCircle size={18} className="spin" aria-hidden="true"/> : microphoneEnabled ? <MicOff size={18} aria-hidden="true"/> : <Mic size={18} aria-hidden="true"/>}{microphoneEnabled ? "Desligar microfone" : "Ligar microfone"}</button></div> : null;
   if(kiosk) return <div className="presentation-overlay presentation-kiosk">
     <section ref={panel} className={`product-presentation product-presentation-kiosk ${layers?"kiosk-product-layers":"kiosk-product-photo"}`} role="dialog" aria-modal="true" aria-labelledby="presentation-title" aria-describedby="presentation-narration">
       {layers?<div className="kiosk-layers-stage">
@@ -46,8 +50,9 @@ export function ProductPresentation({product,frame,live,assistantName,step,stepC
         {!layers?<div className="kiosk-product-summary"><p id="presentation-narration">{product.description}</p><div className="kiosk-product-price">{product.promo_price_cents!=null?<del>{currency.format(product.price_cents/100)}</del>:null}<strong>{currency.format((product.promo_price_cents??product.price_cents)/100)}</strong></div></div>:null}
         <div className="kiosk-product-actions">
           <span className="kiosk-product-voice">{live?<><span className="kiosk-product-orb" aria-hidden="true"/><span>{assistantName} apresenta</span></>:<span>Explore no seu ritmo</span>}</span>
-          <button ref={close} className="kiosk-product-close" onClick={onClose} aria-label={live?"Encerrar conversa e fechar apresentação":"Fechar apresentação"}>{live?<MicOff size={18} aria-hidden="true"/>:<X size={20} aria-hidden="true"/>}<span>{live?"Parar":"Fechar"}</span></button>
+          <button ref={close} className="kiosk-product-close" onClick={onClose} aria-label={live?"Encerrar conversa e fechar apresentação":"Fechar apresentação"}><X size={20} aria-hidden="true"/><span>{live?"Encerrar conversa":"Fechar"}</span></button>
         </div>
+        {microphoneControl}
         {!live?<footer className="kiosk-product-controls"><button onClick={()=>onStep(step-1)} disabled={step<=0}><ArrowLeft size={18} aria-hidden="true"/>Anterior</button><span>{step+1} / {stepCount}</span>{step<stepCount-1?<button onClick={()=>onStep(step+1)}>Próximo<ArrowRight size={18} aria-hidden="true"/></button>:<button onClick={onClose}>Concluir<Check size={18} aria-hidden="true"/></button>}</footer>:null}
       </div>
     </section>
@@ -65,10 +70,10 @@ export function ProductPresentation({product,frame,live,assistantName,step,stepC
           <span className="presentation-detail-label">{layers?(active===null?"O que vai no seu lanche":`Ingrediente ${active+1} de ${product.ingredients.length}`):"FEITO NA BRASA"}</span>
           {active!==null?<h3>{product.ingredients[active]}</h3>:!layers?<h3>Conheça seu próximo favorito.</h3>:null}
           <p id="presentation-narration" aria-live={live?"off":"polite"}>{frame.narration||product.description}</p>
-          {live?<small className="presentation-voice-hint">Pode falar para interromper ou tirar uma dúvida.</small>:<small className="presentation-voice-hint">Use as setas para explorar a apresentação.</small>}
+          {live?<small className="presentation-voice-hint">{microphoneState === "on" ? "Pode falar para interromper ou tirar uma dúvida." : "Ligue o microfone para conversar."}</small>:<small className="presentation-voice-hint">Use as setas para explorar a apresentação.</small>}
         </div>
       </div>
-      {!live?<footer className="presentation-controls"><button onClick={()=>onStep(step-1)} disabled={step<=0}><ArrowLeft size={18}/>Anterior</button><span>{step+1} / {stepCount}</span>{step<stepCount-1?<button onClick={()=>onStep(step+1)}>Próximo<ArrowRight size={18}/></button>:<button onClick={onClose}>Concluir<Check size={18}/></button>}</footer>:<div className="presentation-live-foot"><span className="live-dot"/>Acompanhe a apresentação da {assistantName}</div>}
+      {!live?<footer className="presentation-controls"><button onClick={()=>onStep(step-1)} disabled={step<=0}><ArrowLeft size={18}/>Anterior</button><span>{step+1} / {stepCount}</span>{step<stepCount-1?<button onClick={()=>onStep(step+1)}>Próximo<ArrowRight size={18}/></button>:<button onClick={onClose}>Concluir<Check size={18}/></button>}</footer>:<div className="presentation-live-foot">{microphoneControl}</div>}
     </section>
   </div>;
 }
