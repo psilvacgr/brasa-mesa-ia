@@ -1,0 +1,25 @@
+.app-shell.kiosk .app-body{margin:0;padding:0;min-height:100dvh}
+.app-shell.kiosk .topbar,.app-shell.kiosk .app-footer{display:none}
+.app-shell.kiosk .page-body{padding:0;min-width:0}
+.app-shell.kiosk .experience-grid{display:block;width:100%;max-width:none;margin:0;gap:0}
+.app-shell.kiosk .catalog-page{padding:clamp(18px,4vw,48px);min-height:100dvh}
+.app-shell.kiosk .notice.error{position:fixed;top:8px;left:16px;right:16px;z-index:180;max-height:25vh;overflow:auto}
+.app-shell.kiosk .toast{left:50%;bottom:18px;z-index:200;max-width:calc(100% - 32px)}
+.kiosk-drawer-backdrop{position:fixed;inset:0;z-index:59;background:#29251e70;cursor:default}
+.app-shell.kiosk .kiosk-text-panel{position:fixed;inset:16px;z-index:60;margin:auto;width:min(860px,calc(100% - 32px));height:calc(100dvh - 32px);min-height:0;background:#fcfaf5;border:1px solid #e5dfd2;border-radius:20px;padding:20px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px #30271930}
+.app-shell.kiosk .kiosk-text-panel> :not(.chat-section):not(.kiosk-drawer-heading){display:none}
+.kiosk-drawer-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-shrink:0;padding-bottom:10px}
+.kiosk-drawer-heading h2{font-size:20px;font-weight:600;letter-spacing:-.5px}
+.kiosk-drawer-heading button{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:#eee8dd;flex-shrink:0}
+.app-shell.kiosk .kiosk-text-panel .chat-section{display:flex;flex:1;flex-direction:column;min-height:0;margin:0;padding:0;border:0}
+.app-shell.kiosk .kiosk-text-panel .chat-label{display:none}
+.app-shell.kiosk .kiosk-text-panel .messages{min-height:70px;max-height:none;flex:1;overflow:auto;overscroll-behavior:contain}
+.app-shell.kiosk .kiosk-text-panel .quick-prompts{flex-shrink:0;flex-wrap:nowrap;overflow:auto;padding:8px 0}
+.app-shell.kiosk .kiosk-text-panel .quick-prompts button{min-height:44px;white-space:nowrap;flex-shrink:0}
+.app-shell.kiosk .kiosk-text-panel .chat-input{flex-shrink:0;min-height:52px}
+.app-shell.kiosk .order-panel{display:block;position:fixed;inset:12px 12px 12px auto;z-index:60;width:min(480px,calc(100% - 24px));height:calc(100dvh - 24px);max-height:none;padding:22px;border-radius:18px;overflow:auto;overscroll-behavior:contain;background:#fffdf8;box-shadow:0 20px 60px #30271930;backdrop-filter:none}
+.app-shell.kiosk .order-panel .cart-close{display:grid;place-items:center;min-width:44px;min-height:44px}
+.app-shell.kiosk .order-panel .line-controls button,.app-shell.kiosk .order-panel .remove-line,.app-shell.kiosk .order-panel .line-note{min-width:44px;min-height:44px}
+.app-shell.kiosk .order-panel .order-footer{display:none}
+@media(max-height:550px){.app-shell.kiosk .kiosk-text-panel{inset:8px;width:calc(100% - 16px);height:calc(100dvh - 16px);padding:12px}.kiosk-drawer-heading{padding-bottom:2px}.kiosk-drawer-heading h2{font-size:18px}.app-shell.kiosk .kiosk-text-panel .quick-prompts{padding:4px 0}.app-shell.kiosk .order-panel{inset:8px 8px 8px auto;height:calc(100dvh - 16px);padding:16px}}
+@media(prefers-reduced-motion:reduce){.app-shell.kiosk *{scroll-behavior:auto!important}}

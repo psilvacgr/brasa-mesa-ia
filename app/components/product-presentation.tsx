@@ -1,13 +1,14 @@
 import { useEffect, useRef } from "react";
-import { ArrowLeft, ArrowRight, Check, MicOff, Volume2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Flame, MicOff, Volume2, X } from "lucide-react";
 import type { PresentationFrame } from "@/lib/mesa/presentation";
 import { ingredientLabelLines, ingredientShape, type IngredientShape } from "@/lib/mesa/burger-layers";
+import "./product-presentation-kiosk.css";
 
 type PresentationProduct = { id:string; name:string; category:"burger"|"drink"; ingredients:string[]; image:string; description:string; price_cents:number; promo_price_cents?:number|null };
-type Props = { product:PresentationProduct; frame:PresentationFrame; live:boolean; assistantName:string; step:number; stepCount:number; onStep:(step:number)=>void; onClose:()=>void };
+type Props = { product:PresentationProduct; frame:PresentationFrame; live:boolean; assistantName:string; step:number; stepCount:number; onStep:(step:number)=>void; onClose:()=>void; kiosk?:boolean };
 const currency = new Intl.NumberFormat("pt-BR", {style:"currency", currency:"BRL"});
 
-export function ProductPresentation({product,frame,live,assistantName,step,stepCount,onStep,onClose}:Props) {
+export function ProductPresentation({product,frame,live,assistantName,step,stepCount,onStep,onClose,kiosk=false}:Props) {
   const panel = useRef<HTMLElement>(null), close = useRef<HTMLButtonElement>(null), dismiss = useRef(onClose);
   dismiss.current = onClose;
   useEffect(() => {
@@ -28,6 +29,29 @@ export function ProductPresentation({product,frame,live,assistantName,step,stepC
   }, []);
   const layers = frame.view === "layers" && product.category === "burger";
   const active = layers && frame.ingredient_index !== null && product.ingredients[frame.ingredient_index] ? frame.ingredient_index : null;
+  if(kiosk) return <div className="presentation-overlay presentation-kiosk">
+    <section ref={panel} className={`product-presentation product-presentation-kiosk ${layers?"kiosk-product-layers":"kiosk-product-photo"}`} role="dialog" aria-modal="true" aria-labelledby="presentation-title" aria-describedby="presentation-narration">
+      {layers?<div className="kiosk-layers-stage">
+        <header className="kiosk-layers-heading"><span>Ingrediente por ingrediente</span><h2 id="presentation-title">{product.name}</h2></header>
+        <figure className="burger-layers"><BurgerLayers ingredients={product.ingredients} active={active}/><figcaption>Ilustração dos ingredientes</figcaption></figure>
+        <div className="kiosk-layer-caption" id="presentation-narration" aria-live={live?"off":"polite"}>
+          {active!==null?<><span>{active+1} de {product.ingredients.length}</span><strong>{product.ingredients[active]}</strong></>:<strong>Conheça cada camada.</strong>}
+        </div>
+      </div>:<div className="kiosk-product-hero">
+        <img src={product.image} alt={product.name}/>
+        {product.promo_price_cents!=null?<span className="kiosk-product-offer"><Flame size={16} aria-hidden="true"/>Em oferta</span>:null}
+        <h2 id="presentation-title">{product.name}</h2>
+      </div>}
+      <div className="kiosk-product-details">
+        {!layers?<div className="kiosk-product-summary"><p id="presentation-narration">{product.description}</p><div className="kiosk-product-price">{product.promo_price_cents!=null?<del>{currency.format(product.price_cents/100)}</del>:null}<strong>{currency.format((product.promo_price_cents??product.price_cents)/100)}</strong></div></div>:null}
+        <div className="kiosk-product-actions">
+          <span className="kiosk-product-voice">{live?<><span className="kiosk-product-orb" aria-hidden="true"/><span>{assistantName} apresenta</span></>:<span>Explore no seu ritmo</span>}</span>
+          <button ref={close} className="kiosk-product-close" onClick={onClose} aria-label={live?"Encerrar conversa e fechar apresentação":"Fechar apresentação"}>{live?<MicOff size={18} aria-hidden="true"/>:<X size={20} aria-hidden="true"/>}<span>{live?"Parar":"Fechar"}</span></button>
+        </div>
+        {!live?<footer className="kiosk-product-controls"><button onClick={()=>onStep(step-1)} disabled={step<=0}><ArrowLeft size={18} aria-hidden="true"/>Anterior</button><span>{step+1} / {stepCount}</span>{step<stepCount-1?<button onClick={()=>onStep(step+1)}>Próximo<ArrowRight size={18} aria-hidden="true"/></button>:<button onClick={onClose}>Concluir<Check size={18} aria-hidden="true"/></button>}</footer>:null}
+      </div>
+    </section>
+  </div>;
   return <div className="presentation-overlay">
     <section ref={panel} className={`product-presentation ${layers?"show-layers":"show-photo"}`} role="dialog" aria-modal="true" aria-labelledby="presentation-title" aria-describedby="presentation-narration">
       <header className="presentation-heading">

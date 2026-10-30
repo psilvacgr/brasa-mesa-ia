@@ -1,0 +1,100 @@
+.kiosk-stage {
+  --kiosk-orb-size: clamp(168px, 36vmin, 344px);
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  isolation: isolate;
+  background: radial-gradient(ellipse at 50% 35%, #fff5e9 0%, #faf8f1 48%, #f5f6ef 100%);
+  color: #302e29;
+}
+.kiosk-stage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: clamp(12px, 2.7vmin, 30px) clamp(18px, 4vmin, 56px);
+  flex-shrink: 0;
+}
+.kiosk-stage-identity { display: flex; align-items: center; gap: 10px; color: #bf7748; }
+.kiosk-stage-identity > span { font: 650 15px var(--heading); color: #615b50; }
+.kiosk-stage-identity small { display: block; margin-top: 2px; color: #8a8274; font: 400 10px var(--font); letter-spacing: .3px; }
+.kiosk-stage-header-actions { display: flex; align-items: center; gap: clamp(8px, 2vmin, 24px); }
+.kiosk-stage-table { font-size: 12px; color: #8a8274; white-space: nowrap; }
+.kiosk-stage-table strong { font-weight: 650; color: #655e52; margin-left: 2px; }
+.kiosk-stage-fullscreen { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 10px; border-radius: 12px; color: #8b8172; font-size: 11px; }
+.kiosk-stage-fullscreen:hover { background: #eae3d74d; color: #635747; }
+.kiosk-stage-center { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(14px, 2.4vmin, 27px); padding: 14px 24px 28px; text-align: center; }
+.kiosk-stage-orbit { position: relative; display: grid; place-items: center; width: var(--kiosk-orb-size); height: var(--kiosk-orb-size); flex-shrink: 0; }
+.kiosk-stage-ring { position: absolute; border: 1px solid #ecd9bc; border-radius: 50%; pointer-events: none; }
+.kiosk-stage-ring-outer { inset: 0; opacity: .38; }
+.kiosk-stage-ring-inner { inset: 6%; opacity: .62; }
+.kiosk-stage-orb { display: grid; place-items: center; width: 65%; height: 65%; border-radius: 50%; background: radial-gradient(circle at 30% 24%, #ffcb8e 0%, #ffa566 31%, #ed7540 63%, #dc542e 88%); box-shadow: inset -6px -10px 22px #b7391814, 0 15px 45px #ed975317; transform: scale(1); }
+.kiosk-stage-wave { height: 28%; display: flex; align-items: center; gap: clamp(4px, .7vmin, 7px); }
+.kiosk-stage-wave > i { display: block; width: clamp(3px, .55vmin, 6px); height: 40%; border-radius: 6px; background: #ffe9c6; opacity: .96; transform-origin: center; }
+.kiosk-stage-wave > i:nth-child(2), .kiosk-stage-wave > i:nth-child(4) { height: 75%; }
+.kiosk-stage-wave > i:nth-child(3) { height: 100%; }
+.kiosk-stage-copy { display: flex; flex-direction: column; align-items: center; gap: 9px; }
+.kiosk-stage-status { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 18px; color: #8b8272; font-size: clamp(11px, 1.6vmin, 14px); }
+.kiosk-stage-status > span { width: 5px; height: 5px; border-radius: 50%; background: #a6b095; }
+.kiosk-stage-copy h1 { font-size: clamp(21px, 3.4vmin, 37px); font-weight: 650; line-height: 1.3; letter-spacing: -.8px; }
+.kiosk-stage-invitation { color: #999181; font-size: clamp(12px, 1.9vmin, 16px); line-height: 1.65; max-width: 390px; }
+.kiosk-stage-voice { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 14px 25px; border-radius: 13px; background: #ec6034; color: #fff; box-shadow: 0 8px 22px #cf59231a; font-size: clamp(13px, 1.8vmin, 16px); font-weight: 650; }
+.kiosk-stage-voice:hover { background: #d95129; }
+.kiosk-stage-voice.is-active { background: #fff9f0; border: 1px solid #e5d7c5; color: #927157; box-shadow: none; font-size: clamp(12px, 1.7vmin, 14px); }
+.kiosk-stage-voice.is-active:hover { background: #f5ebdd; color: #6f4b30; }
+.kiosk-stage-warning { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 12px; color: #897761; font-size: 12px; }
+.kiosk-stage-warning > button { min-height: 44px; padding: 10px 12px; border-radius: 10px; background: #efe4d4; color: #795538; font-weight: 600; }
+.kiosk-stage-feedback { max-width: 460px; color: #8c5a3c; font-size: 12px; line-height: 1.5; }
+.kiosk-stage-tools { display: flex; align-items: center; justify-content: center; gap: clamp(4px, 2vw, 36px); padding: 12px 18px 20px; flex-shrink: 0; }
+.kiosk-stage-tools > button { position: relative; display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 46px; padding: 10px 13px; border-radius: 12px; color: #8e8474; font-size: 12px; line-height: 1.35; }
+.kiosk-stage-tools > button:hover { background: #eae3d74d; color: #6f5942; }
+.kiosk-stage-count { display: grid; place-items: center; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 8px; background: #f3e2d1; color: #a9683b; font-size: 10px; font-weight: 650; }
+.kiosk-stage[data-voice-state="speaking"] .kiosk-stage-orb { animation: kiosk-orb-speaking 1.45s ease-in-out infinite; }
+.kiosk-stage[data-voice-state="speaking"] .kiosk-stage-ring-outer { animation: kiosk-orbit-speaking 2s ease-in-out infinite; }
+.kiosk-stage[data-voice-state="speaking"] .kiosk-stage-wave > i { animation: kiosk-wave-speaking .8s ease-in-out infinite alternate; }
+.kiosk-stage[data-voice-state="speaking"] .kiosk-stage-wave > i:nth-child(2) { animation-delay: -.3s; }
+.kiosk-stage[data-voice-state="speaking"] .kiosk-stage-wave > i:nth-child(3) { animation-delay: -.6s; }
+.kiosk-stage[data-voice-state="speaking"] .kiosk-stage-wave > i:nth-child(4) { animation-delay: -.1s; }
+.kiosk-stage[data-voice-state="speaking"] .kiosk-stage-wave > i:nth-child(5) { animation-delay: -.5s; }
+.kiosk-stage[data-voice-state="listening"] .kiosk-stage-ring-inner { animation: kiosk-orbit-listening 3s ease-in-out infinite; }
+.kiosk-stage[data-voice-state="thinking"] .kiosk-stage-status > span,
+.kiosk-stage[data-voice-state="connecting"] .kiosk-stage-status > span { animation: kiosk-status-waiting 1.4s ease-in-out infinite; background: #d09a6c; }
+@keyframes kiosk-orb-speaking { 0%, 100% { transform: scale(.98); } 50% { transform: scale(1.035); } }
+@keyframes kiosk-orbit-speaking { 0%, 100% { transform: scale(.97); opacity: .25; } 50% { transform: scale(1.02); opacity: .65; } }
+@keyframes kiosk-wave-speaking { from { transform: scaleY(.48); opacity: .75; } to { transform: scaleY(1.08); opacity: 1; } }
+@keyframes kiosk-orbit-listening { 0%, 100% { opacity: .36; } 50% { opacity: .9; } }
+@keyframes kiosk-status-waiting { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@media (max-width: 540px) {
+  .kiosk-stage { --kiosk-orb-size: clamp(188px, 56vw, 286px); }
+  .kiosk-stage-header { padding: 14px 19px; }
+  .kiosk-stage-fullscreen > span { display: none; }
+  .kiosk-stage-center { gap: 23px; padding: 20px 24px 28px; }
+  .kiosk-stage-copy { gap: 13px; }
+  .kiosk-stage-copy h1 { font-size: clamp(22px, 5.1vw, 28px); }
+  .kiosk-stage-invitation { max-width: 310px; font-size: 14px; }
+  .kiosk-stage-tools { justify-content: space-around; gap: 3px; padding: 10px 12px 22px; }
+  .kiosk-stage-tools > button { flex: 1; flex-direction: column; gap: 7px; padding: 10px 4px; min-height: 58px; max-width: 110px; font-size: 10px; }
+  .kiosk-stage-count { position: absolute; top: 2px; left: calc(50% + 7px); min-width: 18px; height: 18px; font-size: 9px; }
+}
+@media (max-height: 600px) {
+  .kiosk-stage { --kiosk-orb-size: clamp(118px, 34vh, 184px); }
+  .kiosk-stage-header { padding: 8px 22px; }
+  .kiosk-stage-center { gap: 11px; padding: 2px 22px 10px; }
+  .kiosk-stage-copy { gap: 5px; }
+  .kiosk-stage-copy h1 { font-size: 23px; }
+  .kiosk-stage-invitation { font-size: 12px; }
+  .kiosk-stage-status { font-size: 10px; min-height: 15px; }
+  .kiosk-stage-voice { min-height: 44px; padding: 10px 22px; font-size: 13px; }
+  .kiosk-stage-tools { padding: 2px 16px 9px; }
+  .kiosk-stage-tools > button { min-height: 44px; font-size: 11px; }
+  .kiosk-stage-warning { position: absolute; bottom: 0; padding: 3px 12px; border-radius: 12px; background: #faf6ed; box-shadow: 0 0 0 1px #e6dccb; }
+  .kiosk-stage-warning > button { min-height: 44px; padding: 8px; }
+  .kiosk-stage-feedback { position: absolute; bottom: 0; padding: 8px 14px; border-radius: 10px; background: #fff8ed; box-shadow: 0 0 0 1px #e6dccb; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kiosk-stage *, .kiosk-stage *::before, .kiosk-stage *::after { animation: none !important; transition: none !important; }
+}

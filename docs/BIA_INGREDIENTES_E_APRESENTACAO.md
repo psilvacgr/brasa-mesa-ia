@@ -20,6 +20,16 @@ Uma nova fala, texto digitado, cancelamento ou encerramento interrompe a apresen
 
 Na conversa somente por texto, a apresentação usa controles Anterior/Próximo e informa “Explore no seu ritmo”. Ela não simula uma fala inexistente.
 
+## Tela de atendimento do quiosque
+
+No Raspberry pareado, ou ao abrir com `?kiosk=1`, o atendimento ocupa a tela com fundo creme e a esfera laranja da Bia. A esfera anima durante a fala, com estados discretos de conexão, escuta e encerramento. A preferência de redução de movimento é respeitada. O microfone só é iniciado pela ação do cliente.
+
+O botão **Tela inteira** solicita a tela cheia do navegador após o toque; o cliente pode sair pelo mesmo controle ou pela tecla Esc. Isso é separado da abertura do Chromium em modo quiosque pelo `kiosk.sh`. Se o navegador negar a solicitação, a interface informa a alternativa de usar F11.
+
+**Escrever** e **Seu pedido** abrem painéis sobre a esfera, sem manter a transcrição ou o carrinho na tela principal. Ao abrir a conversa por texto, o histórico mostra as mensagens mais recentes. Os painéis têm botão para fechar e suporte à tecla Esc; **Cardápio** continua disponível para escolher produtos manualmente.
+
+Durante a apresentação narrada, a foto do produto ocupa a tela junto ao nome, descrição e preço. Ao explicar a composição, a tela muda para as camadas e destaca o ingrediente da fala atual. O botão **Parar** encerra a voz e a apresentação. A sequência e as regras de interrupção continuam sendo as descritas acima.
+
 ## Atualizar o Raspberry
 
 O servidor produz um pacote do cliente com a nova interface. No cliente com instalação gerenciada, execute como o usuário da sessão gráfica:
