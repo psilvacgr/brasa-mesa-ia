@@ -20,6 +20,10 @@ O serviço começa sem GPIO quando nenhuma configuração seleciona um pino. O m
 
 ## Dependências e inicialização existentes
 
+O lock `raspberry/requirements.txt` inclui `wsproto==1.3.2` para habilitar o WebSocket do Uvicorn. A instalação simples de `uvicorn` não inclui esse transporte. Essa versão é Python puro (`py3-none-any`), requer Python 3.10 ou superior e usa `h11>=0.16.0,<1`, compatível com o `h11==0.16.0` já fixado. Não é necessário instalar `websockets` ou compilar uma extensão para essa ponte. [Metadados oficiais no PyPI](https://pypi.org/project/wsproto/1.3.2/).
+
+Validação da dependência: em um ambiente virtual Windows isolado, com Python 3.14.2, `uvicorn==0.54.0`, `wsproto==1.3.2` e sem `websockets`, o Uvicorn selecionou automaticamente o transporte `wsproto`. Um teste TCP real em loopback confirmou o handshake da rota `/api/hardware/events`, o recebimento de `button_pressed`, a entrega exclusiva à janela ativa, a devolução de controle após desconexão e a rejeição HTTP 403 para origem externa. `pip check` não encontrou dependências incompatíveis. O callback do botão foi simulado, o GPIO permaneceu desabilitado e o servidor central foi substituído por transporte local de teste; isso não valida o botão físico do Raspberry.
+
 Use o usuário da sessão gráfica, que já executa `brasa-mesa-cliente.service`. O ambiente gerenciado é criado com `--system-site-packages`, permitindo usar os pacotes GPIO do Raspberry Pi OS:
 
 ```bash
