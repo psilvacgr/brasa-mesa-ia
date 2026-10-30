@@ -12,13 +12,14 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import core
+from . import core, deployment
 from .auth import AuthStore
+from .client_updates import package_response, snapshot_package
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 COOKIE_NAME = 'brasa_admin'
 PUBLIC_API = {'/api/auth/login', '/api/auth/session', '/api/devices/pair'}
-DEVICE_PATH = re.compile(r'^/api/(?:bootstrap|sessions(?:/[A-Za-z0-9_-]{1,100}(?:/(?:action|chat|order-status))?)?|voice/token)$')
+DEVICE_PATH = re.compile(r'^/api/(?:bootstrap|sessions(?:/[A-Za-z0-9_-]{1,100}(?:/(?:action|chat|order-status|activity))?)?|voice/token|client-update/(?:manifest|package))$')
 SAFE_METHODS = {'GET', 'HEAD', 'OPTIONS'}
 
 
@@ -45,6 +46,7 @@ def create_app(db_path: Optional[Path] = None, catalog_path: Optional[Path] = No
     database = Path(db_path or os.getenv('MESA_DB_PATH', str(PROJECT_ROOT / 'data' / 'mesa.sqlite3')))
     store = core.Store(database, Path(catalog_path or Path(__file__).with_name('catalog.json')))
     auth = AuthStore(database)
+    deployment.initialize(database)
     web = Path(web_path or PROJECT_ROOT / 'dist').resolve()
     app = FastAPI(title='Brasa · Mesa IA', docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store, app.state.auth, app.state.config = store, auth, config
@@ -92,6 +94,10 @@ def create_app(db_path: Optional[Path] = None, catalog_path: Optional[Path] = No
                 if principal['role'] == 'device' and not DEVICE_PATH.fullmatch(path):
                     return denied('Operação indisponível para este dispositivo.', 'FORBIDDEN', 403)
         response = await call_next(request)
+        if (response.status_code < 400 and request.method not in SAFE_METHODS
+                and getattr(request.state, 'principal', None)
+                and (path == '/api/voice/token' or path == '/api/sessions' or path.startswith('/api/sessions/'))):
+            deployment.record_activity(database)
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'same-origin'
         response.headers['X-Frame-Options'] = 'DENY'
@@ -143,6 +149,18 @@ def create_app(db_path: Optional[Path] = None, catalog_path: Optional[Path] = No
     @app.get('/healthz')
     async def health():
         return {'status': 'ok'}
+
+    @app.get('/api/client-update/manifest')
+    async def client_update_manifest():
+        package = snapshot_package()
+        try:
+            return package.manifest()
+        finally:
+            package.close()
+
+    @app.get('/api/client-update/package')
+    async def client_update_package():
+        return package_response(snapshot_package())
 
     @app.get('/api/auth/session')
     async def auth_session(request: Request):
@@ -217,7 +235,9 @@ def create_app(db_path: Optional[Path] = None, catalog_path: Optional[Path] = No
             access.update(table=p['table'], device_id=p['id'])
         else:
             access['username'] = p['username']
+        revision = os.getenv('BRASA_REVISION', '')
         return {'products': store.products(), 'settings': store.settings(),
+                'revision': revision if re.fullmatch(r'[a-f0-9]{40}', revision) else '',
                 'voice': {'configured': bool(os.getenv('OPENAI_API_KEY', '').strip()), 'model': os.getenv('OPENAI_REALTIME_MODEL', 'gpt-realtime')},
                 'hardware': {'available': False, 'gpio_pin': None}, 'deployment': 'linux', 'access': access}
 
@@ -240,6 +260,12 @@ def create_app(db_path: Optional[Path] = None, catalog_path: Optional[Path] = No
     @app.get('/api/sessions/{sid}')
     async def get_session(sid: str, request: Request):
         return session_access(request, sid)
+
+    @app.post('/api/sessions/{sid}/activity')
+    async def session_activity(sid: str, request: Request):
+        session_access(request, sid)
+        await body(request)
+        return {'ok': True}
 
     @app.get('/api/sessions/{sid}/order-status')
     async def order_status(sid: str, request: Request, order_number: Optional[str] = None):

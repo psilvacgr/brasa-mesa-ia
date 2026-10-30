@@ -1,5 +1,7 @@
 # Cliente Raspberry
 
+Para instalar o cliente com serviço e atualizações automáticas, use `bash install-managed.sh` como o usuário da sessão gráfica, conforme [instalador e atualizações](INSTALADOR_ATUALIZACOES.md#5-instalar-e-operar-o-raspberry). O procedimento abaixo continua disponível para executar o cliente manualmente. Use somente um modo de serviço por equipamento, evitando dois processos na porta 8080.
+
 O pacote do Raspberry é um cliente do servidor central. Ele contém a interface, um serviço local de comunicação e a integração do botão. Não contém a API central, a chave da OpenAI, senha administrativa, token de produção, banco do restaurante ou dados de clientes.
 
 ## Preparação

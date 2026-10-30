@@ -1,5 +1,11 @@
 # Operação e recuperação
 
+## Instalação gerenciada
+
+Se a instalação foi adotada pelo gerenciador do GitHub, use `sudo brasa status`, `sudo brasa update` e `sudo brasa rollback`, conforme [instalador e atualizações](INSTALADOR_ATUALIZACOES.md). O retorno manual troca código e conserva o banco atual, cria um snapshot antes da tentativa e pausa o timer após o retorno bem-sucedido. Reative com `sudo brasa auto-update on` quando a correção estiver disponível. As credenciais ficam em `/etc/brasa-mesa-ia/server.env`; os checkouts Git e as gerações ficam separados dos dados persistentes.
+
+Os comandos Compose deste documento são para a instalação manual. Em uma instalação gerenciada, o diretório de execução é `/opt/brasa-mesa-ia/runtime`, e os arquivos Compose e overrides devem ser usados em conjunto conforme o gerenciador. Não use o checkout antigo para subir outra instância depois da adoção.
+
 ## Comandos cotidianos
 
 Execute na raiz do projeto no servidor:

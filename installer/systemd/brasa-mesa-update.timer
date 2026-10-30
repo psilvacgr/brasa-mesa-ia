@@ -1,0 +1,12 @@
+[Unit]
+Description=Verificação diária de atualização do Brasa Mesa IA
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 America/Cuiaba
+RandomizedDelaySec=15m
+AccuracySec=1m
+Persistent=false
+Unit=brasa-mesa-update.service
+
+[Install]
+WantedBy=timers.target

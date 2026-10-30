@@ -14,7 +14,7 @@ type Order = {id:string;number:number;session_id:string;table:string;customer_na
 type Call = {id:string;session_id:string;table:string;customer_name:string;reason:string;status:string;created_at:string;updated_at:string;request_count?:number;last_requested_at?:string};
 type OrderStatus = {orders:Order[];checked_at:string};
 type Access = {role:"admin"|"device";table?:string;device_id?:string};
-type Bootstrap = {access:Access;products:Product[];settings:Settings;voice:{configured:boolean;model:string};hardware:{available:boolean;gpio_pin:number|null};deployment:string};
+type Bootstrap = {revision?:string;access:Access;products:Product[];settings:Settings;voice:{configured:boolean;model:string};hardware:{available:boolean;gpio_pin:number|null};deployment:string};
 type Result = {session:Session;message:string;product?:Product;order?:Order;call?:Call;order_status?:OrderStatus;review_required?:boolean};
 type Message = {id:string;role:"assistant"|"user";text:string;final?:boolean;sequence?:number;streamId?:string;interrupted?:boolean;failed?:boolean};
 type Tab = "atendimento"|"cardapio"|"cozinha"|"garcons"|"configuracoes";
@@ -47,10 +47,15 @@ export default function Home(){
  const accessRole=useRef<Access["role"]|null>(null);
  const [boot,setBoot]=useState<Bootstrap|null>(null),[error,setError]=useState(""),[tab,setTabState]=useState<Tab>("atendimento"),[table,setTable]=useState("07"),[kiosk,setKiosk]=useState(false),[session,setSession]=useState<Session|null>(null),[messages,setMessages]=useState<Message[]>([]),[input,setInput]=useState(""),[busy,setBusy]=useState(false),[voiceState,setVoiceState]=useState("idle"),[voiceClosing,setVoiceClosing]=useState(false),[toast,setToast]=useState(""),[focus,setFocus]=useState<Product|null>(null),[modal,setModal]=useState<Product|null>(null),[review,setReview]=useState(false),[notes,setNotes]=useState(""),[qty,setQty]=useState(1),[orders,setOrders]=useState<Order[]>([]),[calls,setCalls]=useState<Call[]>([]),[category,setCategory]=useState("all"),[sounds,setSounds]=useState(false),[warning,setWarning]=useState(false),[cartOpen,setCartOpen]=useState(false),[nameEdit,setNameEdit]=useState(false),[name,setName]=useState(""),[settings,setSettings]=useState<Settings|null>(null),[saving,setSaving]=useState(false);
  const sessionRef=useRef<Session|null>(null),voiceRef=useRef<VoiceClient|null>(null),lastActivity=useRef(Date.now()),messagesEnd=useRef<HTMLDivElement|null>(null),lastOrders=useRef<Set<string>>(new Set()),initialPoll=useRef(true),audioContext=useRef<AudioContext|null>(null),toastTimer=useRef<ReturnType<typeof setTimeout>|null>(null),inputSpeaking=useRef(false);
+ const deployedRevision=useRef({loaded:"",pending:false});
  const setTab=useCallback((next:Tab)=>{setTabState(accessRole.current==="device"&&!(["atendimento","cardapio"] as Tab[]).includes(next)?"atendimento":next);},[]);
  const acceptBootstrap=useCallback((value:Bootstrap)=>{
   if(!value.access||!["admin","device"].includes(value.access.role))throw new Error("Não foi possível validar o acesso ao restaurante.");
   accessRole.current=value.access.role;
+  if(value.deployment!=="raspberry"&&value.revision&&/^[a-f0-9]{40}$/.test(value.revision)){
+   if(!deployedRevision.current.loaded)deployedRevision.current.loaded=value.revision;
+   else if(deployedRevision.current.loaded!==value.revision)deployedRevision.current.pending=true;
+  }
   if(value.access.role==="device"){
    if(!value.access.table)throw new Error("Este equipamento não possui uma mesa vinculada.");
    setKiosk(true);setTable(value.access.table);setTabState(current=>current==="cardapio"?current:"atendimento");
@@ -83,6 +88,8 @@ export default function Home(){
  const consume=useCallback((r:Result,say=true)=>{if(r.session)syncSession(r.session);if(r.product)setFocus(r.product);if(r.message&&say)push("assistant",r.message);if(r.order_status)setCustomerOrderStatus(previous=>mergeOrderStatus(previous,r.order_status!));if(r.order){voiceRef.current?.finishOrder(r);setReview(false);setModal(null);setEditingLine(null);setCustomerOrderStatus(previous=>mergeOrderStatus(previous,{orders:[r.order!],checked_at:r.order!.updated_at}));notify(`Pedido #${String(r.order.number).padStart(3,"0")} recebido pela cozinha.`);}if(r.call){notify(r.call.status==="done"?`O atendimento presencial da mesa ${r.call.table} já foi concluído.`:(r.call.request_count||1)>=2?`Chamado reforçado para a mesa ${r.call.table}: prioridade urgente no painel.`:`Garçom chamado para a mesa ${r.call.table}.`);}if(r.review_required)setReview(true);},[syncSession,push,notify]);
  const action=useCallback(async(actionName:string,args:Record<string,unknown>={},say=true)=>{const s=sessionRef.current;if(!s)throw new Error("A mesa ainda está conectando. Tente novamente.");activity();const r=await api<Result>(`/sessions/${s.id}/action`,"POST",{action:actionName,...(actionName==="call_waiter"?{request_id:uid()}:{}),...args});if(sessionRef.current?.id===s.id)consume(r,say);return r;},[consume,activity]);
  const doAction=useCallback(async(actionName:string,args:Record<string,unknown>={},say=true)=>{try{setBusy(true);return await action(actionName,args,say);}catch(e){notify((e as Error).message);}finally{setBusy(false);}},[action,notify]);
+ const deploymentActivity=useRef({voice:voiceState,busy});
+ deploymentActivity.current={voice:voiceState,busy};
  const stopVoice=useCallback(()=>{voiceRef.current?.stop();voiceRef.current=null;inputSpeaking.current=false;setVoiceState("idle");setVoiceClosing(false);setWarning(false);},[]);
  const startVoice=useCallback(async()=>{activity();if(voiceRef.current){stopVoice();return;}if(!boot?.voice.configured){notify("A voz da OpenAI será ativada após configurar a chave no servidor. Por enquanto, teste a conversa por texto ou escolha no cardápio.");document.getElementById("message-input")?.focus();return;}const s=sessionRef.current;if(!s)return;try{setVoiceClosing(false);const voice=new VoiceClient({sessionId:s.id,onEvent:(event?:{type:string;message?:string;recoverable?:boolean})=>{if(event?.recoverable&&event.message)notify(event.message);if(event?.type==="session.closing"){setVoiceClosing(true);setWarning(false);inputSpeaking.current=false;}if(event?.type==="input_audio_buffer.speech_started")inputSpeaking.current=true;if(event?.type==="input_audio_buffer.speech_stopped")inputSpeaking.current=false;activity();},onState:(state:string)=>{setVoiceState(state);if(state==="idle"){voiceRef.current=null;inputSpeaking.current=false;setVoiceClosing(false);}activity();},onTranscript:receiveTranscript,onAction:async(name:string,args:Record<string,unknown>)=>await action(name,args,false),onError:(err:unknown)=>{notify(typeof err==="string"?err:(err as Error)?.message||"Não foi possível iniciar a voz.");stopVoice();}});voiceRef.current=voice;await voice.start();}catch(e){stopVoice();notify((e as Error).message);}},[activity,stopVoice,boot?.voice.configured,notify,receiveTranscript,action]);
  useEffect(()=>{let active=true;const epoch=authEpoch,p=new URLSearchParams(location.search);setKiosk(p.get("kiosk")==="1");if(p.get("mesa")||p.get("table"))setTable(String(p.get("mesa")||p.get("table")).padStart(2,"0"));const target=p.get("painel");if(target&&nav.some(item=>item.id===target))setTab(target as Tab);api<Bootstrap>("/bootstrap").then(value=>{if(active&&epoch===authEpoch)acceptBootstrap(value);}).catch(error=>{if(!active)return;if(error.status===401||error.status===403){setAuthRequired(true);if(String(error.code||"").startsWith("DEVICE_"))setDeviceAuthProblem(true);}else setError(error.message);});return()=>{active=false;voiceRef.current?.stop();};},[acceptBootstrap,setTab]);
@@ -108,6 +115,32 @@ export default function Home(){
  useEffect(()=>{if(!boot||tab!=="garcons")return;setClock(Date.now());const timer=setInterval(()=>setClock(Date.now()),1000);return()=>clearInterval(timer);},[!!boot,tab]);
  useEffect(()=>{if(!callsReady||tab!=="garcons")return;const observed=observeCallAttention(calls,callSnapshots.current,clock,callsObserved.current);callSnapshots.current=observed.next;callsObserved.current=true;if(observed.shouldNotify)beep();},[calls,callsReady,clock,beep,tab]);
  useEffect(()=>{if(!boot||voiceState==="idle")return;const timer=setInterval(()=>{if(["speaking","thinking","connecting"].includes(voiceState)||busy||inputSpeaking.current){lastActivity.current=Date.now();return;}const elapsed=(Date.now()-lastActivity.current)/1000;if(elapsed>=boot.settings.idle_timeout_seconds){stopVoice();notify("Atendimento por voz encerrado por inatividade. Seu pedido continua aqui.");}else if(elapsed>=boot.settings.warn_after_seconds)setWarning(true);},1000);return()=>clearInterval(timer);},[boot,voiceState,busy,stopVoice,notify]);
+ useEffect(()=>{
+  if(!boot||!session?.id||!["atendimento","cardapio"].includes(tab))return;
+  const sid=session.id;let live=true,inFlight=false;const controller=new AbortController();
+  const pulse=async()=>{const state=deploymentActivity.current;
+   if(!live||inFlight||!(state.voice!=="idle"||state.busy||Date.now()-lastActivity.current<60000))return;
+   inFlight=true;try{await api(`/sessions/${sid}/activity`,"POST",{},controller.signal);}catch{}finally{inFlight=false;}
+  };
+  const interaction=()=>{lastActivity.current=Date.now();};
+  document.addEventListener("pointerdown",interaction,{passive:true});document.addEventListener("keydown",interaction);
+  const timer=setInterval(pulse,15000);return()=>{live=false;controller.abort();clearInterval(timer);document.removeEventListener("pointerdown",interaction);document.removeEventListener("keydown",interaction);};
+ },[!!boot,session?.id,tab]);
+ useEffect(()=>{
+  if(!boot)return;let live=true,inFlight=false;const controller=new AbortController();
+  const tick=async()=>{if(inFlight)return;inFlight=true;try{
+   if(boot.deployment==="raspberry"){
+    const response=await fetch("/healthz",{cache:"no-store",signal:controller.signal});
+    const health=await response.json() as {revision?:string};
+    if(!live||!response.ok||!health.revision||!/^[a-f0-9]{40,64}$/.test(health.revision))return;
+    if(!deployedRevision.current.loaded)deployedRevision.current.loaded=health.revision;
+    else if(deployedRevision.current.loaded!==health.revision)deployedRevision.current.pending=true;
+   }
+   const state=deploymentActivity.current;
+   if(live&&deployedRevision.current.pending&&state.voice==="idle"&&!state.busy&&Date.now()-lastActivity.current>=60000)window.location.reload();
+  }catch{}finally{inFlight=false;}};
+  void tick();const timer=setInterval(tick,30000);return()=>{live=false;controller.abort();clearInterval(timer);};
+ },[!!boot,boot?.deployment]);
  useEffect(()=>{if(boot?.deployment!=="raspberry")return;let ws:WebSocket|null=null,timer:ReturnType<typeof setTimeout>|null=null,closed=false;const connect=()=>{ws=new WebSocket(`${location.protocol==="https:"?"wss":"ws"}://${location.host}/api/hardware/events`);ws.onmessage=e=>{try{if(JSON.parse(e.data).type==="button_pressed"&&tab==="atendimento"&&document.visibilityState==="visible")startVoice();}catch{}};ws.onclose=()=>{if(!closed)timer=setTimeout(connect,3000);};};connect();return()=>{closed=true;if(timer)clearTimeout(timer);ws?.close();};},[boot?.deployment,startVoice,tab]);
  useEffect(()=>{if(!boot)return;let active=true;const timer=setInterval(()=>{const epoch=authEpoch;api<Bootstrap>("/bootstrap").then(value=>{if(active&&epoch===authEpoch)acceptBootstrap(value);}).catch(()=>{});},15000);return()=>{active=false;clearInterval(timer);};},[!!boot,acceptBootstrap]);
  const send=async(text=input)=>{if(!text.trim()||busy||!sessionRef.current)return;setInput("");if(voiceRef.current){voiceRef.current.sendText(text.trim());return;}push("user",text.trim());const sid=sessionRef.current.id;try{setBusy(true);const result=await api<Result>(`/sessions/${sid}/chat`,"POST",{text:text.trim(),mode:boot?.voice.configured?"openai":"demo",request_id:uid()});if(sessionRef.current?.id===sid)consume(result);}catch(e){notify((e as Error).message);}finally{setBusy(false);activity();}};

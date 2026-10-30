@@ -10,11 +10,13 @@ COPY vite.config.ts tsconfig.json postcss.config.mjs ./
 RUN npm run build
 
 FROM python:3.12-slim AS runtime
+ARG BRASA_REVISION=""
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     MESA_DB_PATH=/data/mesa.sqlite3 \
-    FORWARDED_ALLOW_IPS=127.0.0.1,::1
+    FORWARDED_ALLOW_IPS=127.0.0.1,::1 \
+    BRASA_REVISION=${BRASA_REVISION}
 WORKDIR /app
 RUN groupadd --gid 10001 brasa \
     && useradd --uid 10001 --gid brasa --no-create-home --shell /usr/sbin/nologin brasa \
@@ -26,7 +28,12 @@ COPY lib/mesa/personality.json ./server/personality.json
 COPY lib/mesa/catalog.json ./server/catalog.json
 COPY lib/mesa/drink-options.json ./server/drink_options.json
 COPY --from=web-build /build/dist ./dist
-COPY deploy/healthcheck.py deploy/init_data.py deploy/restore_db.py ./deploy/
+COPY deploy/healthcheck.py deploy/init_data.py deploy/restore_db.py deploy/package_client.py ./deploy/
+COPY raspberry/README.md raspberry/brasa-mesa-cliente.service.example raspberry/client.py raspberry/config.example.json raspberry/install.sh raspberry/kiosk.sh raspberry/requirements.txt raspberry/start.sh raspberry/updater.py raspberry/install-managed.sh ./raspberry/
+RUN mkdir -p /opt/brasa-updates \
+    && python deploy/package_client.py --client-source /app/raspberry --web-dist /app/dist --output /opt/brasa-updates/client.zip \
+    && chmod 0444 /opt/brasa-updates/client.zip \
+    && rm -rf /app/raspberry
 USER 10001:10001
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

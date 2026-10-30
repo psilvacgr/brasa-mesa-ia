@@ -1,0 +1,17 @@
+[Unit]
+Description=Atualização controlada do Brasa Mesa IA
+Wants=network-online.target
+After=network-online.target docker.service
+ConditionPathExists=/etc/brasa-mesa-ia/server.env
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/brasa-mesa-ia
+ExecStart=/usr/local/bin/brasa update --automatic
+TimeoutStartSec=2h
+UMask=0077
+NoNewPrivileges=true
+StandardOutput=journal
+StandardError=journal

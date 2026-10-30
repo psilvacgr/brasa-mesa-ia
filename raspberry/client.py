@@ -155,7 +155,7 @@ def permitted(method: str, path: str) -> bool:
     if method == 'GET' and path == 'bootstrap' or method == 'POST' and path in ('sessions', 'voice/token'):
         return True
     return bool(method == 'GET' and re.fullmatch(fr'sessions/{SID}(?:/order-status)?', path)
-                or method == 'POST' and re.fullmatch(fr'sessions/{SID}/(?:action|chat)', path))
+                or method == 'POST' and re.fullmatch(fr'sessions/{SID}/(?:action|chat|activity)', path))
 
 
 class Hardware:
@@ -237,6 +237,7 @@ def create_app(config_path: Optional[Path] = None, web_path: Optional[Path] = No
 
     app = FastAPI(title='Brasa · Cliente de mesa', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.hardware = bridge
+    app.state.last_activity_monotonic = None
 
     def local_peer(host):
         if host == 'testclient':
@@ -245,6 +246,20 @@ def create_app(config_path: Optional[Path] = None, web_path: Optional[Path] = No
             return ipaddress.ip_address(host).is_loopback
         except ValueError:
             return False
+
+    @app.get('/healthz')
+    async def health():
+        revision = ROOT / 'REVISION'
+        try:
+            value = revision.read_text(encoding='utf-8').strip()
+            if not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', value):
+                value = 'unmanaged'
+        except (OSError, UnicodeError):
+            value = 'unmanaged'
+        age = None if app.state.last_activity_monotonic is None else max(0, time.monotonic() - app.state.last_activity_monotonic)
+        return JSONResponse({'status': 'ok' if config_error is None else 'configuration_error',
+                             'revision': value, 'last_activity_age_seconds': age},
+                            status_code=200 if config_error is None else 503)
 
     @app.exception_handler(ClientError)
     async def client_error(request, error):
@@ -303,6 +318,7 @@ def create_app(config_path: Optional[Path] = None, web_path: Optional[Path] = No
                 content = json.dumps(data).encode()
             except (ValueError, UnicodeError):
                 raise ClientError('Envie um objeto JSON válido.', 'INVALID_REQUEST', 400)
+            app.state.last_activity_monotonic = time.monotonic()
         url = config['server_url'] + '/api/' + api_path
         if request.url.query:
             url += '?' + request.url.query

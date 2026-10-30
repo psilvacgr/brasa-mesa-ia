@@ -1,5 +1,11 @@
 # Arquitetura
 
+## Distribuição de versões
+
+O gerenciador do servidor busca a branch `main` do repositório privado com uma chave SSH somente de leitura, exclusiva deste servidor. Cada commit completo gera um checkout e uma imagem identificados pela revisão. O arquivo de ambiente, os snapshots e o banco persistente permanecem fora dos checkouts. A atualização fecha o proxy para validar a candidata e restaura o snapshot anterior somente enquanto nenhum tráfego tiver sido reaberto; após reabrir o proxy, uma falha de verificação HTTPS é reportada sem substituir pedidos novos por um banco antigo.
+
+O Raspberry recebe um manifesto e um ZIP somente do cliente por `/api/client-update/manifest` e `/api/client-update/package`, usando a identidade já pareada. Esses endpoints exigem autenticação e respeitam a revogação do dispositivo. O cliente verifica TLS, hash, tamanho e caminhos do pacote, prepara uma versão separada e mantém o pareamento fora dela. Nenhuma chave GitHub ou OpenAI é distribuída com o cliente. Heartbeats durante uma conversa ativa permitem adiar atualizações; as consultas periódicas de status não são contadas como atendimento.
+
 ## Fluxo de atendimento
 
 O servidor Linux centraliza o cardápio, os pedidos e os chamados. Os computadores da cozinha e do salão abrem o site por HTTPS e usam login administrativo. Cada totem abre sua interface local no Chromium; um serviço no Raspberry encaminha as operações permitidas ao servidor.

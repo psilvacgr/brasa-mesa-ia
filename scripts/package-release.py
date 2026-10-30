@@ -26,7 +26,7 @@ with zipfile.ZipFile(server_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
             archive.write(path, Path('brasa-mesa-ia') / path.relative_to(ROOT))
 client_zip = output / 'brasa_mesa_ia_raspberry_cliente_v2.zip'
 allowed = {'client.py', 'requirements.txt', 'install.sh', 'start.sh', 'kiosk.sh',
-           'config.example.json', 'brasa-mesa-cliente.service.example', 'README.md'}
+           'config.example.json', 'brasa-mesa-cliente.service.example', 'README.md', 'updater.py', 'install-managed.sh'}
 with zipfile.ZipFile(client_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
     for name in sorted(allowed):
         path = ROOT / 'raspberry' / name

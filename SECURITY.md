@@ -4,6 +4,8 @@ Este projeto deve ser mantido em repositório privado. O servidor é o local das
 
 ## Credenciais
 
+- A autorização GitHub do instalador usa uma deploy key somente de leitura, guardada no servidor em `/etc/brasa-mesa-ia/github_deploy_key`. A chave pública pode ser cadastrada no repositório; a privada nunca é enviada ao Raspberry, ao navegador ou aos pacotes.
+- O host SSH do GitHub é verificado por sua chave oficial; o instalador não desativa essa verificação nem aceita mudanças silenciosas de histórico da branch.
 - A chave da OpenAI fica no ambiente do servidor Linux.
 - Senhas administrativas são definidas por entrada interativa e armazenadas como hashes.
 - Sessões administrativas usam cookies de prazo limitado; não devem ser salvas em URLs ou no armazenamento JavaScript do navegador.

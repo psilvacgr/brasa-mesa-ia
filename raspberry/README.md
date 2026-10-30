@@ -41,6 +41,47 @@ O navegador local recebe um evento por pressão e usa o mesmo controle de voz da
 
 ## Inicialização e manutenção
 
+### Instalação gerenciada e atualizações automáticas
+
+No pacote novo do cliente, use o terminal do **usuário da sessão gráfica**, sem `sudo`. O sistema precisa oferecer Python 3.10+, `venv`, acesso ao serviço `systemd --user` e saída HTTPS para instalar dependências. Raspberry Pi OS de 64 bits é o ambiente previsto.
+
+```bash
+bash install-managed.sh --server https://192.0.2.10:8443
+```
+
+Se esse usuário ainda não estiver pareado, o instalador solicita o código temporário sem exibi-lo. Um pareamento existente é preservado; o instalador recusa substituir silenciosamente seu servidor. O pacote inclui a interface compilada, mas não contém credencial GitHub, senha administrativa ou chave OpenAI. O Raspberry baixa suas atualizações pelo servidor do restaurante, usando a credencial revogável já criada no pareamento; não faz clone do repositório privado.
+
+As versões ficam em `~/.local/share/brasa-mesa-ia/releases/`, com um link `current`. O arquivo privado `~/.config/brasa-mesa-ia/device.json` fica fora das versões e não é substituído pelas atualizações. O comando é instalado em `~/.local/bin/brasa-cliente`:
+
+```bash
+~/.local/bin/brasa-cliente status
+~/.local/bin/brasa-cliente update --check-only
+~/.local/bin/brasa-cliente update
+~/.local/bin/brasa-cliente auto-update off
+~/.local/bin/brasa-cliente auto-update on
+```
+
+O timer verifica atualizações diariamente às **05h00 no fuso America/Cuiaba**, com até cinco minutos de variação. Ele não executa uma atualização atrasada quando o equipamento é ligado em outro horário. Verifique o agendamento e os registros com:
+
+```bash
+systemctl --user list-timers brasa-mesa-cliente-update.timer
+journalctl --user -u brasa-mesa-cliente-update.service -n 60
+```
+
+Os serviços de usuário iniciam junto da sessão desse usuário. Em um totem, configure a sessão gráfica e seu login automático conforme a política do equipamento; o instalador não altera logins do sistema nem abre o microfone. Para iniciar o Chromium em modo quiosque, use o `kiosk.sh` da versão `current` no autostart da sessão gráfica.
+
+A atualização valida HTTPS, tamanho, SHA256 e os caminhos do ZIP; prepara as dependências em uma versão inativa e só então troca o link e reinicia o cliente. Se o cliente novo não responder com a revisão esperada, o atualizador volta à versão anterior. Falhas de instalação ficam em diretórios ocultos de diagnóstico dentro de `releases/`; uma nova tentativa do mesmo pacote prepara novamente a versão sem apagar o pareamento.
+
+Enquanto houver atividade recente do atendimento, a atualização é adiada. O navegador envia sinais durante conversa por voz, digitação e ações; consultas automáticas e o WebSocket aberto não mantêm o totem ocupado. O atualizador exige dez minutos sem esses sinais e confere novamente depois de preparar a nova versão. Para uma manutenção manual que possa interromper uma conversa, o operador pode usar explicitamente `brasa-cliente update --allow-busy`.
+
+Para parear novamente após revogação, use:
+
+```bash
+~/.local/bin/brasa-cliente pair --server https://192.0.2.10:8443 --replace
+```
+
+O serviço é reiniciado após o novo pareamento. O cadastro do dispositivo continua sendo administrado no servidor.
+
 Edite `brasa-mesa-cliente.service.example` para o usuário e caminho reais. Instale o serviço após parear com esse usuário. O início automático do Chromium é uma configuração separada da sessão gráfica; `kiosk.sh` pode ser usado no autostart do desktop.
 
 Se o dispositivo for revogado no servidor, pareie novamente com um novo código:

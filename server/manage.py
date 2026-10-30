@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 
 from .auth import AuthStore
 from .core import APIError, Store
+from .deployment import readiness
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,7 +31,11 @@ def main(argv=None):
     backup = commands.add_parser('backup')
     backup.add_argument('--output', type=Path, required=True)
     commands.add_parser('status')
+    commands.add_parser('deployment-status')
     args = parser.parse_args(argv)
+    if args.command == 'deployment-status':
+        print(json.dumps(readiness(args.db)))
+        return
     if args.command == 'backup' and not args.db.is_file():
         parser.exit(1, 'O banco de origem não existe; nenhum backup foi criado.\n')
     Store(args.db, Path(__file__).with_name('catalog.json'))

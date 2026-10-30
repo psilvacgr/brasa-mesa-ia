@@ -17,6 +17,12 @@ O catálogo inicial tem quatro hambúrgueres, refrigerantes, sucos e águas. A B
 
 ## Instalação
 
+Para instalar e atualizar a partir deste GitHub privado, use o [instalador gerenciado](docs/INSTALADOR_ATUALIZACOES.md). No Windows, extraia o pacote do instalador e abra `installer/instalar-brasa.cmd`; ele envia os arquivos por SSH e inicia o procedimento no servidor. A autorização de leitura do GitHub é feita uma vez com uma chave pública gerada no próprio servidor.
+
+Após uma instalação validada, o servidor verifica a `main` diariamente às 04h de `America/Cuiaba`, com até 15 minutos de variação. O cliente Raspberry verifica às 05h, com até cinco minutos de variação, e recebe somente o pacote do cliente pelo servidor pareado. As duas atualizações aguardam uma janela sem atendimento. A chave OpenAI e a credencial GitHub ficam somente no servidor.
+
+Para a instalação manual, siga:
+
 1. No servidor, siga [Instalação no Linux](docs/INSTALACAO_LINUX.md).
 2. Crie o administrador pelo terminal do servidor; não existe senha padrão.
 3. Acesse o site por HTTPS e gere um código na área **Configurações → Totens do restaurante**.
@@ -35,6 +41,7 @@ Após o pareamento, cada Raspberry recebe uma credencial própria, limitada ao d
 
 - [Arquitetura e autenticação](docs/ARQUITETURA.md)
 - [Instalação Linux, Docker e HTTPS](docs/INSTALACAO_LINUX.md)
+- [Instalador Windows/Linux e atualizações automáticas pelo GitHub](docs/INSTALADOR_ATUALIZACOES.md)
 - [Acesso HTTPS por IP e porta, sem domínio](docs/ACESSO_POR_IP.md)
 - [Raspberry, áudio e botão físico](docs/RASPBERRY.md)
 - [Operação, backup, restauração e atualização](docs/OPERACAO.md)
@@ -51,7 +58,7 @@ npm ci --include=dev
 npm run build
 python3 -m venv .venv
 .venv/bin/python -m pip install -r server/requirements-dev.txt
-.venv/bin/python -m pytest server/tests raspberry/tests deploy/tests -q
+.venv/bin/python -m pytest server/tests raspberry/tests deploy/tests installer/tests -q
 npm run test:web
 ```
 

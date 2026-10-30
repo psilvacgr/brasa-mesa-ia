@@ -1,5 +1,7 @@
 # Instalação em servidor Linux
 
+Para instalação, adoção do projeto já existente e atualizações automáticas pelo GitHub privado, prefira o [instalador gerenciado](INSTALADOR_ATUALIZACOES.md). Este guia mantém os comandos da implantação manual; depois de adotar o gerenciador, use `sudo brasa` para manter os arquivos de execução e as versões consistentes.
+
 Este procedimento prepara uma instalação independente. O Site atual do ChatGPT deve permanecer ativo durante os testes. Antes de executar em produção, defina o servidor, usuário/porta SSH e domínio; verifique se já existe um proxy nas portas 80 e 443.
 
 Para testar sem domínio, com certificado público e acesso por IP na porta 8443, siga [ACESSO_POR_IP.md](ACESSO_POR_IP.md). Essa opção usa seu próprio arquivo Compose e mantém HTTPS e autenticação.
