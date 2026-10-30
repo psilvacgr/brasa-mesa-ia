@@ -7,7 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIRS = ('app', 'lib', 'web', 'public', 'server', 'raspberry', 'deploy', 'docs', 'scripts', 'tests')
 ROOT_FILES = ('.gitignore', '.dockerignore', '.env.example', 'README.md', 'SECURITY.md', 'Dockerfile',
-              'compose.yaml', 'compose.https.yaml', 'package.json', 'package-lock.json',
+              'compose.yaml', 'compose.https.yaml', 'compose.ip.yaml', 'package.json', 'package-lock.json',
               'tsconfig.json', 'vite.config.ts', 'postcss.config.mjs')
 EXCLUDED = {'.git', 'node_modules', '.venv', '__pycache__', '.pytest_cache', 'data', 'backups', 'outputs'}
 PATTERNS = [re.compile(rb'sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}'),

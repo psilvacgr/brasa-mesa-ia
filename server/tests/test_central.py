@@ -106,6 +106,23 @@ def test_production_cookie_is_secure_and_csp_active(tmp_path):
         assert client.get('/api/bootstrap').status_code == 200
 
 
+def test_production_ip_and_port_keep_login_and_origin_protection(tmp_path):
+    origin = 'https://203.0.113.7:8443'
+    app = create_app(tmp_path / 'ip.sqlite3', public_base_url=origin, development=False)
+    app.state.auth.create_admin('owner', PASSWORD)
+    with TestClient(app, base_url=origin, headers={'Origin': origin}) as client:
+        response = client.post('/api/auth/login', json={'username': 'owner', 'password': PASSWORD})
+        assert response.status_code == 200
+        assert 'Secure' in response.headers['set-cookie']
+        assert client.get('/api/bootstrap').status_code == 200
+        assert client.get('/api/bootstrap', headers={'Host': '203.0.113.7:8080'}).status_code == 400
+        assert client.post('/api/sessions', json={'table': '07'},
+                           headers={'Origin': 'https://203.0.113.7'}).status_code == 403
+        assert client.post('/api/sessions', json={'table': '07'}).status_code == 200
+    with pytest.raises(RuntimeError):
+        configuration('http://203.0.113.7:8443', False)
+
+
 def test_csrf_and_content_type_cannot_modify_orders(client):
     login(client)
     for headers in ({'Origin': 'https://attacker.example'}, {'Sec-Fetch-Site': 'cross-site'}):

@@ -1,0 +1,36 @@
+# Use with compose.yaml for HTTPS on a public IPv4 address, without a domain.
+# Port 80 must remain reachable for ACME issuance and automatic renewal.
+services:
+  caddy_ip:
+    image: caddy:2.11.7-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      BRASA_IP: ${BRASA_IP:?Set BRASA_IP in .env}
+    ports:
+      - "80:80"
+      - "8443:8443"
+    volumes:
+      - ./deploy/Caddyfile.ip:/etc/caddy/Caddyfile:ro
+      - caddy_ip_data:/data
+      - caddy_ip_config:/config
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m,mode=1777
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_ip_data:
+  caddy_ip_config:

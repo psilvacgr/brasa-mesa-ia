@@ -4,13 +4,14 @@ Verificações executadas no ambiente de desenvolvimento:
 
 | Verificação | Resultado |
 | --- | --- |
-| Backend central, regras existentes, cliente Raspberry e restauração | 214 testes Python aprovados |
+| Backend central, regras existentes, cliente Raspberry e restauração | 215 testes Python aprovados |
 | Cliente de voz, prioridades e atualização do Kanban | 36 testes JavaScript aprovados |
 | TypeScript e compilação da interface | Aprovados |
 | Instalação npm e build em cópia limpa, sem dependências do checkout anterior | Aprovados |
 | Compilação e seleção dos arquivos do cliente Raspberry | Aprovadas |
 | Varredura de padrões de credenciais e exclusão de dados de execução | Aprovada nos arquivos selecionados |
 | Integração servidor ↔ cliente Raspberry | Aprovada em HTTP/ASGI isolado, com banco temporário |
+| Origem HTTPS com IPv4 e porta 8443 | Login, cookie seguro e rejeição de Host/Origin divergentes aprovados em ASGI |
 
 Os testes incluem senha e sessão administrativa, origem das requisições, pareamento único e temporário, credenciais individuais, isolamento de mesa e sessão, revogação, pedidos, andamento do Kanban, reforço e prioridade dos chamados e transcrição parcial sem autorizar pedido.
 
@@ -20,7 +21,8 @@ O `package-lock.json` foi regenerado a partir de apenas `package.json`, em diret
 
 Limites desta validação:
 
-- A imagem Docker não foi executada: não há Docker disponível neste ambiente.
+- Não há Docker disponível neste ambiente. O operador apresentou a saída de construção bem-sucedida da imagem no servidor de destino; a execução e o acesso público continuam em homologação.
+- A configuração Caddy para IP foi conferida contra a documentação oficial e o YAML foi validado. A validação pelo binário Caddy, a emissão e a renovação do certificado precisam ser confirmadas no servidor de destino.
 - A inspeção visual da nova tela de login ficou pendente porque o serviço de preview não conseguiu localizar o executável do Vite, apesar de a compilação pela linha de comando ter passado.
 - Não foram executadas chamadas pagas à OpenAI nesta edição, nem gravado áudio real.
 - Instalação no servidor de destino, DNS, certificado HTTPS, reinício automático, microfone, saída de áudio e botão físico ainda precisam seguir o roteiro de homologação.

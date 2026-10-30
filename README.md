@@ -23,7 +23,7 @@ O catálogo inicial tem quatro hambúrgueres, refrigerantes, sucos e águas. A B
 4. No totem, siga [Instalação do Raspberry](docs/RASPBERRY.md) e informe esse código.
 5. Execute a [homologação](docs/HOMOLOGACAO.md) antes de trocar a operação para o novo servidor.
 
-O IP, a distribuição Linux, a porta/usuário SSH e o domínio de produção ainda precisam ser definidos para a implantação real.
+O acesso pode usar um domínio com HTTPS ou [HTTPS diretamente no IP e porta](docs/ACESSO_POR_IP.md), com certificado público para o IP. Defina a origem exata antes de iniciar o serviço.
 
 ## O que permanece no servidor
 
@@ -35,6 +35,7 @@ Após o pareamento, cada Raspberry recebe uma credencial própria, limitada ao d
 
 - [Arquitetura e autenticação](docs/ARQUITETURA.md)
 - [Instalação Linux, Docker e HTTPS](docs/INSTALACAO_LINUX.md)
+- [Acesso HTTPS por IP e porta, sem domínio](docs/ACESSO_POR_IP.md)
 - [Raspberry, áudio e botão físico](docs/RASPBERRY.md)
 - [Operação, backup, restauração e atualização](docs/OPERACAO.md)
 - [Roteiro de homologação e convivência com o Site atual](docs/HOMOLOGACAO.md)

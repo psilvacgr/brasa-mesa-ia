@@ -1,0 +1,26 @@
+{
+    auto_https disable_redirects
+    default_sni {$BRASA_IP}
+}
+
+# Caddy handles its HTTP-01 challenges before this fallback.
+# Application pages and APIs are served only on the HTTPS listener below.
+http://{$BRASA_IP}:80 {
+    respond 404
+}
+
+https://{$BRASA_IP}:8443 {
+    tls {
+        issuer acme https://acme-v02.api.letsencrypt.org/directory {
+            profile shortlived
+            disable_tlsalpn_challenge
+        }
+    }
+    encode zstd gzip
+    reverse_proxy app:8080
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy same-origin
+        -Server
+    }
+}

@@ -2,6 +2,8 @@
 
 Este procedimento prepara uma instalação independente. O Site atual do ChatGPT deve permanecer ativo durante os testes. Antes de executar em produção, defina o servidor, usuário/porta SSH e domínio; verifique se já existe um proxy nas portas 80 e 443.
 
+Para testar sem domínio, com certificado público e acesso por IP na porta 8443, siga [ACESSO_POR_IP.md](ACESSO_POR_IP.md). Essa opção usa seu próprio arquivo Compose e mantém HTTPS e autenticação.
+
 ## Pré-requisitos
 
 - Servidor Linux com Docker Engine e o plugin Docker Compose instalados pelo procedimento oficial da distribuição.
@@ -56,7 +58,7 @@ Para modelos de teste, os valores de modelo do exemplo correspondem à integraç
 
 ```bash
 docker compose build app
-docker compose run --rm --user 0:0 --cap-add CHOWN --cap-add FOWNER app python deploy/init_data.py
+docker compose run --rm --user 0:0 --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE app python deploy/init_data.py
 docker compose run --rm app python -m server.manage admin create --username admin
 ```
 
