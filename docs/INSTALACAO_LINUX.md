@@ -11,6 +11,18 @@ Este procedimento prepara uma instalação independente. O Site atual do ChatGPT
 
 Referências: [instalação do Docker](https://docs.docker.com/engine/install/), [plugin Compose](https://docs.docker.com/compose/install/linux/) e [HTTPS automático do Caddy](https://caddyserver.com/docs/automatic-https).
 
+Se o Docker exigir permissão administrativa, execute os comandos `docker` deste guia com `sudo`. Não é necessário mudar permissões do socket para realizar a instalação.
+
+Antes de usar as portas 80/443, confira contêineres e serviços existentes:
+
+```bash
+sudo docker ps --format 'table {{.Names}}\t{{.Ports}}'
+sudo docker info --format '{{.Swarm.LocalNodeState}}'
+sudo docker service ls --format 'table {{.Name}}\t{{.Ports}}'
+```
+
+O último comando é necessário quando o Swarm estiver ativo e deve ser executado em um nó gerente. Portas publicadas por serviços Swarm podem atender também em nós sem uma tarefa local; a listagem de contêineres e o `ss` sozinhos não bastam para escolher portas. Consulte o [roteamento de entrada do Swarm](https://docs.docker.com/engine/swarm/ingress/). Esta aplicação pode usar um projeto Compose independente; não remova os serviços existentes do Portainer ou de outros sistemas.
+
 ## 1. Obter e configurar
 
 No diretório escolhido para a aplicação:

@@ -30,6 +30,13 @@ def source_files():
 
 def inspect(files):
     failures = []
+    lock = ROOT / 'package-lock.json'
+    if lock.is_file():
+        packages = json.loads(lock.read_text()).get('packages', {})
+        for name, entry in packages.items():
+            resolved = str(entry.get('resolved', ''))
+            if (name and not name.startswith('node_modules/')) or entry.get('link') or resolved.startswith(('../', '/', 'file:')):
+                failures.append('package-lock.json: dependência local não distribuível: ' + name)
     for path in files:
         name = path.name
         relative = path.relative_to(ROOT)

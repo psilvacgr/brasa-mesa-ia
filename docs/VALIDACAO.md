@@ -4,9 +4,10 @@ Verificações executadas no ambiente de desenvolvimento:
 
 | Verificação | Resultado |
 | --- | --- |
-| Backend central, regras existentes, cliente Raspberry e restauração | 211 testes Python aprovados |
+| Backend central, regras existentes, cliente Raspberry e restauração | 214 testes Python aprovados |
 | Cliente de voz, prioridades e atualização do Kanban | 36 testes JavaScript aprovados |
 | TypeScript e compilação da interface | Aprovados |
+| Instalação npm e build em cópia limpa, sem dependências do checkout anterior | Aprovados |
 | Compilação e seleção dos arquivos do cliente Raspberry | Aprovadas |
 | Varredura de padrões de credenciais e exclusão de dados de execução | Aprovada nos arquivos selecionados |
 | Integração servidor ↔ cliente Raspberry | Aprovada em HTTP/ASGI isolado, com banco temporário |
@@ -14,6 +15,8 @@ Verificações executadas no ambiente de desenvolvimento:
 Os testes incluem senha e sessão administrativa, origem das requisições, pareamento único e temporário, credenciais individuais, isolamento de mesa e sessão, revogação, pedidos, andamento do Kanban, reforço e prioridade dos chamados e transcrição parcial sem autorizar pedido.
 
 O backend Python concentra os testes de configuração da OpenAI. Os testes JavaScript desta edição concentram-se no cliente de voz do navegador, pois a API TypeScript específica da hospedagem anterior não faz parte desta implantação.
+
+O `package-lock.json` foi regenerado a partir de apenas `package.json`, em diretório vazio. A validação usou outra cópia isolada contendo somente os fontes necessários ao build: `npm ci --include=dev` e `npm run build` concluíram com Node.js 24.22.1 e npm 11.9.0. A verificação de lançamento também rejeita locks que apontem para diretórios locais. O lock contém 103 entradas de pacotes e não contém dependências `link`, caminhos `file:` ou referências ao checkout do Site. Nenhum symlink da instalação limpa aponta para fora do seu próprio `node_modules`.
 
 Limites desta validação:
 
