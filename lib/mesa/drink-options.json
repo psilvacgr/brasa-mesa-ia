@@ -1,0 +1,4 @@
+{
+  "labels": {"cup":"Copo à parte","ice":"Gelo no copo","lemon":"Limão no copo","orange":"Laranja no copo","squeezed_lemon":"Um pouco de limão espremido no copo"},
+  "products": {"cola":["cup","ice","lemon"],"guarana":["cup","ice","lemon","orange"],"water":["cup","ice","lemon","squeezed_lemon"],"sparkling":["cup","ice","lemon","squeezed_lemon"]}
+}

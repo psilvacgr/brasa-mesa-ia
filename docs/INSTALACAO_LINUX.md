@@ -1,0 +1,111 @@
+# Instalação em servidor Linux
+
+Este procedimento prepara uma instalação independente. O Site atual do ChatGPT deve permanecer ativo durante os testes. Antes de executar em produção, defina o servidor, usuário/porta SSH e domínio; verifique se já existe um proxy nas portas 80 e 443.
+
+## Pré-requisitos
+
+- Servidor Linux com Docker Engine e o plugin Docker Compose instalados pelo procedimento oficial da distribuição.
+- Acesso ao repositório privado autorizado para a conta usada no servidor.
+- Domínio com DNS apontando para o servidor, quando a opção Caddy for usada.
+- Acesso HTTPS de saída para a OpenAI e acesso de rede dos totens ao domínio.
+
+Referências: [instalação do Docker](https://docs.docker.com/engine/install/), [plugin Compose](https://docs.docker.com/compose/install/linux/) e [HTTPS automático do Caddy](https://caddyserver.com/docs/automatic-https).
+
+## 1. Obter e configurar
+
+No diretório escolhido para a aplicação:
+
+```bash
+git clone git@github.com:psilvacgr/brasa-mesa-ia.git
+cd brasa-mesa-ia
+umask 077
+cp .env.example .env
+chmod 600 .env
+```
+
+Use um método de acesso ao repositório aprovado para o servidor. Não coloque credenciais GitHub em URLs, comandos ou no repositório.
+
+Edite `.env` no servidor e defina:
+
+| Variável | Valor |
+| --- | --- |
+| `PUBLIC_BASE_URL` | Origem pública exata, por exemplo `https://brasa.exemplo.com.br` |
+| `MESA_DEVELOPMENT` | `0` em produção |
+| `OPENAI_API_KEY` | Chave configurada somente neste servidor |
+| `BRASA_DOMAIN` | Mesmo hostname, sem protocolo nem caminho; usado pelo Caddy |
+| `ACME_EMAIL` | E-mail operacional para certificados do Caddy |
+| `BRASA_HTTP_PORT` | Porta de loopback do backend, inicialmente `8080` |
+
+A chave existente no Site do ChatGPT não é exportada por este procedimento. Configure a credencial do novo ambiente diretamente no servidor. O `.env` real não entra na imagem nem no Git.
+
+Para modelos de teste, os valores de modelo do exemplo correspondem à integração existente; confirme disponibilidade e acesso na conta utilizada. A transcrição usa um glossário curto, limitado a 900 caracteres.
+
+## 2. Construir e criar o administrador
+
+```bash
+docker compose build app
+docker compose run --rm --user 0:0 --cap-add CHOWN --cap-add FOWNER app python deploy/init_data.py
+docker compose run --rm app python -m server.manage admin create --username admin
+```
+
+O último comando solicita a senha sem mostrá-la. Não existe senha padrão; não coloque a senha como argumento ou dentro do `.env`. O aplicativo utiliza o UID/GID `10001`, com volume de dados separado e sistema de arquivos da imagem somente para leitura.
+
+## 3A. Usar o Caddy incluído
+
+Use esta opção somente quando as portas públicas 80/443 estiverem disponíveis para esta aplicação. O Caddy obtém e renova o certificado para o domínio configurado; o DNS precisa estar correto e as portas devem alcançar o contêiner.
+
+```bash
+docker compose -f compose.yaml -f compose.https.yaml up -d
+docker compose -f compose.yaml -f compose.https.yaml ps
+```
+
+Abra a origem definida em `PUBLIC_BASE_URL`, faça login e confira a tela de configurações. As visitas HTTP são redirecionadas para HTTPS pelo proxy. Os volumes do Caddy preservam seus certificados.
+
+Para que os limites de tentativas identifiquem o IP do visitante, configure também o proxy confiável. Consulte o IP do contêiner Caddy na rede deste projeto:
+
+```bash
+docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose -f compose.yaml -f compose.https.yaml ps -q caddy)"
+```
+
+Inclua somente esse IP em `FORWARDED_ALLOW_IPS` no `.env`, junto dos loopbacks já presentes, e recrie o backend:
+
+```bash
+docker compose up -d app
+```
+
+Não use `*`. Se o proxy for recriado com outro IP, atualize essa configuração. Sem esse ajuste, o login continua protegido, mas visitantes do mesmo proxy compartilham o limite de tentativas. Em uma operação maior, fixe a rede e o endereço do proxy conforme o planejamento de rede do servidor.
+
+## 3B. Usar Nginx ou outro proxy existente
+
+Não inicie o Caddy se o servidor já possui proxy. Suba apenas o backend:
+
+```bash
+docker compose up -d app
+docker compose ps
+```
+
+O serviço escuta apenas em `127.0.0.1:8080` no host, ou na porta definida em `BRASA_HTTP_PORT`. Adapte [nginx.conf.example](../deploy/nginx.conf.example) no proxy existente, usando o domínio e o certificado administrados nesse servidor. Preserve o cabeçalho `Host` e encaminhe as requisições para essa porta de loopback.
+
+O exemplo Nginx não instala certificados, não altera sites existentes e não deve substituir a configuração geral do servidor. Confira a sintaxe antes de recarregar o serviço Nginx.
+
+Defina `FORWARDED_ALLOW_IPS` com o endereço de origem real do proxy visto pelo contêiner. Em Docker, ele pode ser o gateway da bridge em vez de `127.0.0.1`. Confie apenas nesse proxy administrado; não habilite confiança global em cabeçalhos encaminhados.
+
+## Verificação inicial
+
+```bash
+docker compose ps
+docker compose exec -T app python -m server.manage status
+docker compose logs --tail=80 app
+```
+
+O estado do contêiner deve ficar saudável. A rota `/healthz` informa disponibilidade sem expor credenciais. O status da OpenAI indica configuração; o teste real é iniciar uma conversa pelo navegador e ouvir a resposta.
+
+Em **Configurações → Totens do restaurante**, gere um código para cada mesa e conclua o [pareamento do Raspberry](RASPBERRY.md). Não reutilize uma credencial administrativa nos totens.
+
+## Teste local de desenvolvimento
+
+Somente para desenvolvimento no próprio computador, configure `PUBLIC_BASE_URL=http://localhost:8080` e `MESA_DEVELOPMENT=1` em um arquivo local ignorado pelo Git. O modo de desenvolvimento não deve ser usado como atalho para publicar o serviço em HTTP na internet ou na rede do restaurante.
+
+## Situação da migração
+
+Esta instalação inicia seu próprio banco. Os pedidos e chamados de demonstração do Site no ChatGPT não são copiados automaticamente. Não desative o Site antigo nem altere o domínio em uso antes da aprovação do roteiro de homologação.

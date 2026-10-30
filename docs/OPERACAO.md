@@ -1,0 +1,101 @@
+# Operação e recuperação
+
+## Comandos cotidianos
+
+Execute na raiz do projeto no servidor:
+
+```bash
+docker compose ps
+docker compose logs --tail=100 app
+docker compose exec -T app python -m server.manage status
+```
+
+Com a opção Caddy, use os dois arquivos Compose para operações que também incluam o proxy:
+
+```bash
+docker compose -f compose.yaml -f compose.https.yaml ps
+docker compose -f compose.yaml -f compose.https.yaml logs --tail=80 caddy
+```
+
+O backend usa um processo Uvicorn e o volume `brasa_data`. Não use `docker compose down -v`: a opção `-v` remove os volumes e seus dados.
+
+## Administrador e dispositivos
+
+Para redefinir a senha, use o terminal do servidor:
+
+```bash
+docker compose exec app python -m server.manage admin reset-password --username admin
+```
+
+A senha é solicitada de forma interativa. Para substituir um totem, revogue o dispositivo antigo no painel e gere um código de pareamento novo. Não copie a credencial de um dispositivo para outro.
+
+## Backup consistente
+
+O banco pode estar em modo WAL. Copiar somente o arquivo `.sqlite3` enquanto ele está em uso não é o procedimento de backup deste projeto. O comando utiliza a API de backup do SQLite para produzir um snapshot consistente e exporta o resultado para uma pasta do host:
+
+```bash
+bash deploy/backup.sh
+```
+
+O arquivo exportado fica em `backups/`, com permissão restrita e nome contendo horário UTC. Faça uma cópia protegida fora desse servidor. Backups contêm dados operacionais e autenticação; não devem ser enviados ao GitHub nem ao pacote do Raspberry.
+
+Também é possível criar um snapshot manual dentro do volume:
+
+```bash
+docker compose exec -T app python -m server.manage backup --output /data/backups/manual.sqlite3
+```
+
+Use um nome novo em cada execução e exporte-o antes de depender desse backup para recuperação do volume.
+
+## Restaurar um snapshot
+
+Primeiro faça um backup do estado atual. Separe o arquivo desejado na pasta `backups` do host e confirme o nome exato. O exemplo abaixo usa `backup-escolhido.sqlite3`; substitua-o pelo arquivo selecionado.
+
+Prepare uma pasta de leitura restrita ao UID do aplicativo. Os comandos abaixo copiam somente o snapshot selecionado; o backup original continua guardado na pasta do operador:
+
+```bash
+sudo install -d -m 0700 -o 10001 -g 10001 /var/tmp/brasa-restore
+sudo install -m 0400 -o 10001 -g 10001 backups/backup-escolhido.sqlite3 /var/tmp/brasa-restore/backup-escolhido.sqlite3
+```
+
+Pare a aplicação antes de restaurar; o proxy pode permanecer ligado e apresentar indisponibilidade temporária:
+
+```bash
+docker compose stop app
+docker compose run --rm --no-deps -v /var/tmp/brasa-restore:/restore:ro app python deploy/restore_db.py /restore/backup-escolhido.sqlite3
+```
+
+O primeiro comando de restauração só valida o snapshot e não altera o banco. Depois de conferir a validação, aplique com a aplicação ainda parada:
+
+```bash
+docker compose run --rm --no-deps -v /var/tmp/brasa-restore:/restore:ro app python deploy/restore_db.py /restore/backup-escolhido.sqlite3 --apply --service-stopped
+docker compose up -d app
+docker compose ps
+```
+
+A rotina valida a integridade e as tabelas, preserva o banco anterior como um snapshot `before-restore`, prepara um arquivo temporário e substitui o destino. A opção `--service-stopped` é a confirmação operacional de que nenhum outro processo está usando o banco; não a utilize com a aplicação em execução.
+
+O contêiner usa UID 10001 e precisa conseguir ler o arquivo montado em `/restore`. A pasta preparada acima resolve esse acesso sem executar a aplicação como root. Depois de confirmar a recuperação, remova a cópia temporária de restauração conforme a política de retenção do servidor; mantenha os backups originais.
+
+## Atualizar
+
+1. Execute os testes e homologue a nova versão em ambiente separado.
+2. Gere um backup consistente.
+3. Registre o commit e a imagem em uso.
+4. Obtenha o commit aprovado e reconstrua a imagem.
+
+```bash
+git rev-parse HEAD
+git pull --ff-only
+docker compose build app
+docker compose up -d app
+docker compose ps
+```
+
+Em produção, faça a atualização a partir de uma revisão aprovada, sem alterações locais pendentes. É possível definir `BRASA_IMAGE_TAG` no `.env` para identificar a imagem com a revisão escolhida e preservar a imagem anterior antes da troca.
+
+## Voltar à versão anterior
+
+Reutilize a imagem da revisão anterior, sem reconstruí-la por cima. Se houve mudança no formato dos dados, só faça a reversão junto com um snapshot compatível e com a aplicação parada. Alterações novas de dados feitas depois do snapshot não aparecerão em uma restauração antiga; registre essa decisão antes da recuperação.
+
+Não remova o Site antigo do ChatGPT durante essa fase. A volta ao Site antigo não transfere automaticamente pedidos criados no servidor Linux.

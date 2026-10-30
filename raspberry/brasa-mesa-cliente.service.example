@@ -1,0 +1,21 @@
+[Unit]
+Description=Brasa Mesa IA - cliente de mesa
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=USUARIO
+WorkingDirectory=/opt/brasa-mesa-ia/raspberry
+ExecStart=/opt/brasa-mesa-ia/raspberry/.venv/bin/python /opt/brasa-mesa-ia/raspberry/client.py serve
+Environment=PYTHONUNBUFFERED=1
+# Só preencha após confirmar quais pinos a tela utiliza.
+# Environment=GPIO_PIN=26
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
