@@ -34,6 +34,9 @@ RUN mkdir -p /opt/brasa-updates \
     && python deploy/package_client.py --client-source /app/raspberry --web-dist /app/dist --output /opt/brasa-updates/client.zip \
     && chmod 0444 /opt/brasa-updates/client.zip \
     && rm -rf /app/raspberry
+# Git checkouts may inherit umask 077 from the managed installer.
+# Application sources must remain readable by the unprivileged runtime user.
+RUN chmod -R a+rX /app
 USER 10001:10001
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
