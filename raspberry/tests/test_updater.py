@@ -205,6 +205,15 @@ def test_real_server_packager_and_compiled_assets_are_accepted(tmp_path):
     metadata = packager.build_package(ROOT / 'raspberry', ROOT / 'dist', output)
     stage = tmp_path / 'verified'
     updater.extract_package(output, stage)
+    initial_install = tmp_path / 'installed'
+    updater.copy_source(stage, initial_install)
+    for release in (stage, initial_install):
+        assert (release / 'web/LICENSE.txt').read_bytes() == (ROOT / 'LICENSE').read_bytes()
+        notices = (release / 'web/THIRD-PARTY-NOTICES.md').read_text()
+        for package in ('lucide-react', 'react', 'react-dom', 'scheduler'):
+            assert f'## {package} - ' in notices
+        assert 'Copyright' in notices
+        assert 'Copyright (c) Tailwind Labs, Inc.' in (release / 'web/TAILWIND-LICENSE.txt').read_text()
     assert (stage / 'web/images/CREDITS.md').is_file()
     assert (stage / 'client.py').read_bytes() == (ROOT / 'raspberry/client.py').read_bytes()
     assert metadata['size_bytes'] == output.stat().st_size

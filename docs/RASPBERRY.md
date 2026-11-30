@@ -23,7 +23,7 @@ O instalador prepara o ambiente Python. Nenhuma chave da OpenAI deve ser configu
 3. No Raspberry, execute:
 
 ```bash
-.venv/bin/python client.py pair --server https://brasa.exemplo.com.br
+.venv/bin/python client.py pair --server https://brasa.example.org
 ```
 
 Informe o código quando o terminal solicitar. O código é temporário e de uso único. O cliente valida o certificado HTTPS e recebe uma credencial limitada àquele dispositivo e à mesa cadastrada.

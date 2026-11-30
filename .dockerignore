@@ -2,6 +2,7 @@
 **
 !.dockerignore
 !Dockerfile
+!LICENSE
 !app/components/kiosk-layout.css
 !app/components/kiosk-stage.css
 !app/components/kiosk-stage.tsx

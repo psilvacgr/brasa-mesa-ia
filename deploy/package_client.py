@@ -71,7 +71,8 @@ def web_files(root: Path) -> list[str]:
     manifest = json.loads(regular_bytes(root, '.vite/manifest.json', 1024 * 1024))
     if not isinstance(manifest, dict) or 'index.html' not in manifest:
         raise ValueError('Manifesto Vite inválido; recompile a interface.')
-    names = {'index.html'}
+    # Text under web/ is accepted by already deployed Raspberry updaters.
+    names = {'index.html', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md', 'TAILWIND-LICENSE.txt'}
     for source in SOURCE_MANIFEST.read_text(encoding='utf-8').splitlines():
         if source.startswith('public/'):
             name = source.removeprefix('public/')
@@ -105,6 +106,10 @@ def client_entries(client_source: Path, web_dist: Path) -> dict[str, bytes]:
         total_bytes += len(data)
     for name in web_files(web_dist):
         data = regular_bytes(web_dist, name, MAX_UNCOMPRESSED_BYTES - total_bytes)
+        if name == 'LICENSE.txt' and data != regular_bytes(SOURCE_MANIFEST.parent.parent, 'LICENSE'):
+            raise ValueError('A licença da interface precisa corresponder ao arquivo LICENSE do projeto.')
+        if name in {'THIRD-PARTY-NOTICES.md', 'TAILWIND-LICENSE.txt'} and not data.strip():
+            raise ValueError('A lista de licenças de dependências está vazia.')
         entries['web/' + name] = data
         total_bytes += len(data)
         if len(entries) > MAX_FILES:

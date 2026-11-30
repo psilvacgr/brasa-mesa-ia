@@ -2,6 +2,7 @@ FROM node:22-bookworm-slim AS web-build
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --include=dev --no-audit --no-fund
+COPY LICENSE ./
 COPY scripts/release-files.txt ./scripts/
 COPY app ./app
 COPY lib ./lib
@@ -29,6 +30,7 @@ COPY lib/mesa/personality.json ./server/personality.json
 COPY lib/mesa/catalog.json ./server/catalog.json
 COPY lib/mesa/drink-options.json ./server/drink_options.json
 COPY --from=web-build /build/dist ./dist
+COPY LICENSE ./
 COPY scripts/release-files.txt ./scripts/
 COPY deploy/healthcheck.py deploy/init_data.py deploy/restore_db.py deploy/package_client.py ./deploy/
 COPY raspberry/README.md raspberry/brasa-mesa-cliente.service.example raspberry/client.py raspberry/config.example.json raspberry/install.sh raspberry/kiosk.sh raspberry/requirements.txt raspberry/start.sh raspberry/updater.py raspberry/install-managed.sh ./raspberry/

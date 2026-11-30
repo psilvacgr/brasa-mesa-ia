@@ -29,11 +29,15 @@ O último comando é necessário quando o Swarm estiver ativo e deve ser executa
 
 ## 1. Obter e configurar
 
-No diretório escolhido para a aplicação:
+Para avaliar a demonstração manualmente, obtenha por um canal de confiança o SHA completo da revisão aprovada. A configuração abaixo só começa depois de verificar esse identificador em um clone novo. Para implantações mantidas pelo gerenciador, use o [procedimento de assinatura e verificação](ATUALIZACOES_ASSINADAS.md).
 
 ```bash
-git clone https://github.com/psilvacgr/brasa-mesa-ia.git
-cd brasa-mesa-ia
+read -r -p 'SHA completo da revisão aprovada: ' revisao
+[[ "$revisao" =~ ^[0-9a-f]{40}$ ]] || exit 1
+git clone --no-checkout https://github.com/psilvacgr/brasa-mesa-ia.git || exit 1
+cd brasa-mesa-ia || exit 1
+git switch --detach "$revisao" || exit 1
+test "$(git rev-parse HEAD)" = "$revisao" || exit 1
 umask 077
 cp .env.example .env
 chmod 600 .env
@@ -45,7 +49,7 @@ Edite `.env` no servidor e defina:
 
 | Variável | Valor |
 | --- | --- |
-| `PUBLIC_BASE_URL` | Origem pública exata, por exemplo `https://brasa.exemplo.com.br` |
+| `PUBLIC_BASE_URL` | Origem pública exata, por exemplo `https://brasa.example.org` |
 | `MESA_DEVELOPMENT` | `0` em produção |
 | `OPENAI_API_KEY` | Chave configurada somente neste servidor |
 | `BRASA_DOMAIN` | Mesmo hostname, sem protocolo nem caminho; usado pelo Caddy |

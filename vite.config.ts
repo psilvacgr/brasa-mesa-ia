@@ -10,14 +10,18 @@ function reviewedPublicAssets(): Plugin {
     name: 'reviewed-public-assets',
     apply: 'build',
     generateBundle() {
+      // Vite's dependency report covers JavaScript modules. The compiled stylesheet also contains Tailwind CSS.
+      this.emitFile({type: 'asset', fileName: 'TAILWIND-LICENSE.txt', source: readFileSync(resolve(root, 'node_modules/tailwindcss/LICENSE'))});
       const files = readFileSync(resolve(root, 'scripts/release-files.txt'), 'utf8').split(/\r?\n/);
-      for (const relative of files.filter(name => name.startsWith('public/'))) {
+      for (const relative of files.filter(name => name === 'LICENSE' || name.startsWith('public/'))) {
         const filename = resolve(root, relative);
-        if (!filename.startsWith(resolve(root, 'public') + sep) ||
+        const isLicense = relative === 'LICENSE';
+        if ((!isLicense && !filename.startsWith(resolve(root, 'public') + sep)) ||
             realpathSync(filename) !== filename || !statSync(filename).isFile()) {
           throw new Error('Arquivo público inválido no manifesto de distribuição.');
         }
-        this.emitFile({type: 'asset', fileName: relative.slice('public/'.length), source: readFileSync(filename)});
+        const fileName = isLicense ? 'LICENSE.txt' : relative.slice('public/'.length);
+        this.emitFile({type: 'asset', fileName, source: readFileSync(filename)});
       }
     },
   };
@@ -29,5 +33,5 @@ export default defineConfig({
   plugins: [react(), reviewedPublicAssets()],
   resolve: {alias: {'@': fileURLToPath(new URL('.', import.meta.url))}},
   server: {allowedHosts: ['terminal.local', 'localhost'], proxy: {'/api': {target: 'http://127.0.0.1:8080', changeOrigin: false}}},
-  build: {outDir: fileURLToPath(new URL('./dist', import.meta.url)), emptyOutDir: true, manifest: true, copyPublicDir: false, target: 'es2022', sourcemap: false},
+  build: {outDir: fileURLToPath(new URL('./dist', import.meta.url)), emptyOutDir: true, manifest: true, license: {fileName: 'THIRD-PARTY-NOTICES.md'}, copyPublicDir: false, target: 'es2022', sourcemap: false},
 });

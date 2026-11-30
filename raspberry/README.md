@@ -105,3 +105,7 @@ Se o dispositivo for revogado no servidor, pareie novamente com um novo código:
 - Sem pareamento, a tela local mostra a orientação de conexão. Um arquivo com permissões inseguras é recusado.
 
 Para testes automatizados, `--development-local-http` permite parear somente contra HTTP em loopback. Essa opção não permite HTTP em IP de LAN ou domínio externo e não deve ser usada na instalação do restaurante.
+
+## Licenças no pacote
+
+A pasta `web/` do pacote acompanha a instalação. Nela, `LICENSE.txt` traz a licença MIT do projeto, `THIRD-PARTY-NOTICES.md` contém as licenças das dependências JavaScript, `TAILWIND-LICENSE.txt` contém a licença do Tailwind CSS e `images/CREDITS.md` identifica as fotografias.

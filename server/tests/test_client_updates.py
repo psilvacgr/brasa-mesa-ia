@@ -23,6 +23,9 @@ def client_sources(tmp_path):
     for name in CLIENT_FILES:
         (client / name).write_text('test client file: ' + name)
     (client / 'config.example.json').write_text('{"server_url":"https://brasa.example.com","gpio_pin":null}')
+    (web / 'LICENSE.txt').write_bytes((Path(__file__).resolve().parents[2] / 'LICENSE').read_bytes())
+    (web / 'TAILWIND-LICENSE.txt').write_text('Example stylesheet license')
+    (web / 'THIRD-PARTY-NOTICES.md').write_text('Example dependency license')
     (web / 'index.html').write_text('<!doctype html><div id="root"></div>')
     (web / 'assets' / 'app.js').write_text('console.log("public client");')
     (web / 'assets' / 'app.css').write_text('body{margin:0}')
@@ -59,7 +62,9 @@ def test_package_is_reproducible_and_includes_only_whitelisted_client(client_sou
     assert result['size_bytes'] == first.stat().st_size
     with zipfile.ZipFile(first) as archive:
         assert set(archive.namelist()) == {PACKAGE_ROOT + '/' + name for name in CLIENT_FILES} | {
-            PACKAGE_ROOT + '/web/index.html', PACKAGE_ROOT + '/web/assets/app.js', PACKAGE_ROOT + '/web/assets/app.css'}
+            PACKAGE_ROOT + '/web/index.html', PACKAGE_ROOT + '/web/assets/app.js', PACKAGE_ROOT + '/web/assets/app.css',
+            PACKAGE_ROOT + '/web/LICENSE.txt', PACKAGE_ROOT + '/web/THIRD-PARTY-NOTICES.md',
+            PACKAGE_ROOT + '/web/TAILWIND-LICENSE.txt'}
         assert all(info.date_time == (1980, 1, 1, 0, 0, 0) for info in archive.infolist())
         install = archive.getinfo(PACKAGE_ROOT + '/install-managed.sh')
         assert install.external_attr >> 16 & 0o777 == 0o755
