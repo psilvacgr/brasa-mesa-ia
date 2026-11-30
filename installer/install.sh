@@ -12,12 +12,11 @@ usage() {
 Uso: sudo bash installer/install.sh [opções]
 
   --adopt CAMINHO             Importa a instalação existente; pasta ausente inicia uma nova.
-  --public-url ORIGEM         Padrão: https://192.0.2.10:8443
+  --public-url ORIGEM         Origem HTTPS desta instalação, obrigatória.
   --install-dependencies     Instala dependências ausentes; Docker existente é mantido.
   -h, --help                 Mostra esta ajuda.
 
-Sem --adopt, usa /home/operador/apps/brasa-mesa-ia se existir; caso contrário,
-usa a pasta do projeto que contém este instalador. A instalação requer Ubuntu
+Sem --adopt, usa a pasta do projeto que contém este instalador. A instalação requer Ubuntu
 22.04 ou mais recente, root e um daemon Docker local. O gerenciador solicita
 somente no terminal as credenciais necessárias à configuração inicial.
 EOF
@@ -31,7 +30,7 @@ fail() {
 source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source_root="$(dirname -- "$source_dir")"
 adopt_path=''
-public_url='https://192.0.2.10:8443'
+public_url=''
 install_dependencies=false
 
 while (($#)); do
@@ -58,6 +57,9 @@ while (($#)); do
     esac
 done
 
+[[ -n "$public_url" ]] || fail 'Informe a origem HTTPS deste servidor com --public-url.'
+[[ "$public_url" =~ ^https://([0-9]{1,3}\.){3}[0-9]{1,3}:8443/?$ ]] || \
+    fail 'Use --public-url com HTTPS, o IPv4 público deste servidor e a porta 8443.'
 [[ "$(id -u)" == 0 ]] || fail 'Execute este instalador com sudo ou em um terminal root.'
 [[ -f /etc/os-release ]] || fail 'Não foi possível identificar a distribuição Linux.'
 
@@ -79,18 +81,12 @@ done < /etc/os-release
 (( BASH_REMATCH[1] >= 22 )) || fail 'É necessário Ubuntu 22.04 ou mais recente.'
 [[ "$os_codename" =~ ^[a-z]+$ ]] || fail 'Codinome do Ubuntu não reconhecido.'
 
-if [[ -z "$adopt_path" ]]; then
-    if [[ -d /home/operador/apps/brasa-mesa-ia ]]; then
-        adopt_path=/home/operador/apps/brasa-mesa-ia
-    else
-        adopt_path="$source_root"
-    fi
-fi
+adopt_path="${adopt_path:-$source_root}"
 if [[ -e "$adopt_path" || -L "$adopt_path" ]] && [[ ! -d "$adopt_path" ]]; then
     fail 'O caminho indicado em --adopt existe, mas não é um diretório.'
 fi
 
-for filename in manager.py db_tasks.py github_known_hosts; do
+for filename in manager.py db_tasks.py; do
     [[ -f "$source_dir/$filename" && ! -L "$source_dir/$filename" ]] || \
         fail "Pacote de instalação incompleto: installer/$filename."
 done
@@ -189,7 +185,7 @@ install_file() {
     fi
 }
 
-for filename in manager.py db_tasks.py github_known_hosts; do
+for filename in manager.py db_tasks.py; do
     install_file "$source_dir/$filename" "/opt/brasa-mesa-ia/installer/$filename" 0644
 done
 install_file "$source_dir/install.sh" /opt/brasa-mesa-ia/installer/install.sh 0644

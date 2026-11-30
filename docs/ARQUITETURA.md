@@ -2,7 +2,7 @@
 
 ## Distribuição de versões
 
-O gerenciador do servidor busca a branch `main` do repositório privado com uma chave SSH somente de leitura, exclusiva deste servidor. Cada commit completo gera um checkout e uma imagem identificados pela revisão. O arquivo de ambiente, os snapshots e o banco persistente permanecem fora dos checkouts. A atualização fecha o proxy para validar a candidata e restaura o snapshot anterior somente enquanto nenhum tráfego tiver sido reaberto; após reabrir o proxy, uma falha de verificação HTTPS é reportada sem substituir pedidos novos por um banco antigo.
+O gerenciador busca lançamentos por HTTPS no GitHub público e verifica cada tag com a chave de confiança configurada no servidor. Cada revisão fica em um checkout isolado. O ambiente da aplicação, o estado da implantação, os snapshots e o banco persistente ficam fora das versões de código. Consulte [versões assinadas](ATUALIZACOES_ASSINADAS.md).
 
 O Raspberry recebe um manifesto e um ZIP somente do cliente por `/api/client-update/manifest` e `/api/client-update/package`, usando a identidade já pareada. Esses endpoints exigem autenticação e respeitam a revogação do dispositivo. O cliente verifica TLS, hash, tamanho e caminhos do pacote, prepara uma versão separada e mantém o pareamento fora dela. Nenhuma chave GitHub ou OpenAI é distribuída com o cliente. Heartbeats durante uma conversa ativa permitem adiar atualizações; as consultas periódicas de status não são contadas como atendimento.
 

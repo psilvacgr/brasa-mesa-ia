@@ -1,17 +1,19 @@
 # Acesso HTTPS por IP e porta
 
+O IP `192.0.2.10` neste guia é reservado para documentação. Substitua-o pelo IPv4 do seu servidor em todos os comandos.
+
 Esta opção publica o sistema em `https://192.0.2.10:8443`, sem domínio, com certificado público para o IPv4. O backend continua em loopback, a chave OpenAI fica no servidor e o cliente Raspberry usa a mesma origem HTTPS. O Site do ChatGPT permanece ativo e com banco independente.
 
 O Caddy 2.11.7 usa explicitamente o perfil `shortlived` do Let's Encrypt. Esses certificados duram 160 horas; a porta TCP 80 precisa continuar acessível para emissão e renovação automáticas. A porta 80 atende desafios ACME e responde 404 nas demais requisições. O site e o login ficam na porta TCP 8443.
 
-Para a primeira inicialização de uma instalação já preparada com banco e administrador, o pacote de ajuste fornece `compose.ip.yaml`, `deploy/Caddyfile.ip` e `deploy/start-ip.sh`. Extraia-o na raiz do projeto e execute `sudo bash deploy/start-ip.sh`. O script confere portas do host e do Swarm, cria backup protegido do `.env`, configura a origem, valida o Caddy antes de subir os serviços e autoriza somente o IP interno desse proxy para os limites de tentativas. Ele interrompe se as portas já estiverem ocupadas; para manutenção de uma instalação já em execução, use os comandos Compose abaixo. A emissão e o acesso externo ainda precisam ser conferidos pelos logs e pelo navegador.
+Para a primeira inicialização de uma instalação já preparada com banco e administrador, o pacote de ajuste fornece `compose.ip.yaml`, `deploy/Caddyfile.ip` e `deploy/start-ip.sh`. Conclua a configuração local descrita na seção 2 e execute `sudo bash deploy/start-ip.sh`. O script confere portas do host e do Swarm, cria backup protegido do `.env`, valida a origem já configurada, valida o Caddy antes de subir os serviços e autoriza somente o IP interno desse proxy para os limites de tentativas. Ele interrompe se as portas já estiverem ocupadas; para manutenção de uma instalação já em execução, use os comandos Compose abaixo. A emissão e o acesso externo ainda precisam ser conferidos pelos logs e pelo navegador.
 
 ## 1. Conferir as portas
 
 Execute no servidor. Se necessário, use `sudo` nos comandos Docker; em um terminal já aberto como root, execute sem `sudo`.
 
 ```bash
-cd /home/operador/apps/brasa-mesa-ia
+cd /caminho/da/instalacao/brasa-mesa-ia
 sudo ss -ltnp '( sport = :80 or sport = :8443 )'
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
 docker info --format '{{.Swarm.LocalNodeState}}'
@@ -24,9 +26,11 @@ Confira também as regras do provedor, NAT e firewall do host: TCP 80 e TCP 8443
 
 ## 2. Ajustar apenas as variáveis desta origem
 
-Com o `.env` já existente, o comando abaixo cria um backup com permissão 600 e preserva as demais variáveis, incluindo `OPENAI_API_KEY` e `ACME_EMAIL`. O e-mail de contato pode ser configurado depois no Caddy; ele não é pré-requisito para esta opção. Se usar outro servidor, substitua o IPv4 antes de executar.
+Com o `.env` já existente, o comando abaixo cria um backup com permissão 600 e preserva as demais variáveis, incluindo `OPENAI_API_KEY` e `ACME_EMAIL`. O e-mail de contato pode ser configurado depois no Caddy; ele não é pré-requisito para esta opção. Informe o IPv4 público da instalação quando solicitado.
 
 ```bash
+read -r -p 'IPv4 público da sua instalação: ' BRASA_INSTALL_IP
+export BRASA_INSTALL_IP
 python3 - <<'PY'
 import ipaddress
 import os
@@ -37,7 +41,9 @@ from pathlib import Path
 path = Path('.env')
 original = path.read_bytes()
 text = original.decode('utf-8')
-ip = str(ipaddress.IPv4Address('192.0.2.10'))
+ip = str(ipaddress.IPv4Address(os.environ['BRASA_INSTALL_IP']))
+if not ipaddress.IPv4Address(ip).is_global:
+    raise SystemExit('Informe o IPv4 público da sua instalação.')
 descriptor, backup = tempfile.mkstemp(prefix='.env.before-ip-', dir='.')
 with os.fdopen(descriptor, 'wb') as stream:
     os.fchmod(stream.fileno(), 0o600)

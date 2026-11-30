@@ -1,88 +1,28 @@
 # Instalação e atualizações do Brasa · Mesa IA
 
-Este procedimento instala a versão Linux independente e seu cliente Raspberry. O Site hospedado no ChatGPT continua disponível durante a homologação; não há desativação nem sincronização automática de bancos entre os dois ambientes.
+Nos exemplos de pareamento, `192.0.2.10` é reservado para documentação. Substitua-o pelo endereço real da sua instalação.
 
-## O que fica em cada equipamento
+O servidor Linux guarda as credenciais, o banco, as configurações e as cópias de recuperação. O Raspberry recebe do servidor uma credencial limitada à sua mesa. O repositório público distribui o código e os exemplos.
 
-| Local | Responsabilidade |
-| --- | --- |
-| GitHub privado `psilvacgr/brasa-mesa-ia`, branch `main` | Código, documentação e definições de instalação, sem dados de produção ou credenciais. |
-| Servidor Linux | Aplicação, login administrativo, banco persistente, OpenAI, Docker, HTTPS e uma chave GitHub exclusiva de leitura. |
-| Raspberry | Interface local, microfone, áudio, botão GPIO, proxy e atualizador. Não faz clone do GitHub. |
+## 1. Preparar o instalador
 
-No servidor, a configuração usada pelo gerenciador fica em `/etc/brasa-mesa-ia/server.env`, com permissão `0600`. A chave privada GitHub também fica nessa pasta protegida. Código e estado de implantação ficam em `/opt/brasa-mesa-ia`; o banco permanece no volume Docker do projeto, fora das versões de código. Configurações e snapshots são preservados em caminhos administrativos, sem entrar no Git.
+Antes de usar o gerenciador, siga o guia de [versões assinadas e migração](ATUALIZACOES_ASSINADAS.md) para autenticar o instalador inicial e provisionar a chave pública do publicador. O primeiro lançamento assinado precisa estar disponível. O código também pode ser avaliado pela [instalação manual](INSTALACAO_LINUX.md) em uma cópia revisada.
 
-O pacote distribuído ao Raspberry não contém chave OpenAI, senha de administrador, banco, `.env` real nem credencial GitHub. Depois do pareamento, a credencial revogável daquele dispositivo fica em `~/.config/brasa-mesa-ia/device.json`, com permissão `0600`, fora das versões instaladas e do navegador.
+No Windows, abra `installer/instalar-brasa.cmd` na cópia verificada, informe o IPv4 e o usuário SSH do **seu** servidor e confira o destino exibido antes de autorizar a transferência. Compare a identidade SSH com a informação fornecida pelo administrador do servidor. O bootstrap usa OpenSSH do Windows e solicita as credenciais no terminal, quando necessário.
 
-## 1. Instalar pelo Windows
-
-O destino padrão é o usuário SSH `operador`, porta `22`, no servidor `192.0.2.10`. O site será acessado por **`https://192.0.2.10:8443`**.
-
-1. Extraia o ZIP do instalador em uma pasta local. Esse ZIP contém o bootstrap de `installer/` e a documentação; o código da aplicação será obtido do repositório privado.
-2. Abra `installer/instalar-brasa.cmd` com dois cliques.
-3. Confira a identidade do servidor na conexão SSH. Digite a senha SSH e a senha de `sudo` somente no terminal, quando solicitadas.
-4. Se a autorização inicial do GitHub ainda não existir, siga o cadastro da chave pública descrito abaixo e execute o mesmo arquivo novamente.
-5. Na configuração inicial, a chave OpenAI pode ser informada sem aparecer no terminal, ou deixada em branco para configurar depois. Se não houver administrador no banco, o instalador solicita a senha da conta `admin`, com no mínimo 12 caracteres. Uma conta já existente é preservada.
-
-O `.cmd` chama o PowerShell com `-ExecutionPolicy Bypass` somente no processo deste instalador; a política persistente do Windows não é alterada. Ele envia o bootstrap por `scp` e abre uma sessão SSH interativa. Senhas e chaves privadas não são passadas como argumentos. É necessário ter os comandos OpenSSH `ssh.exe` e `scp.exe` disponíveis no Windows.
-
-Para mudar os parâmetros SSH, abra o PowerShell na pasta `installer` e execute:
-
-```powershell
-.\instalar-brasa.ps1 -ServerAddress 192.0.2.10 -SshUser operador -SshPort 22
-```
-
-O servidor precisa executar **Ubuntu 22.04 ou mais recente**, Python 3.10+, `systemd` e Docker com Compose. O bootstrap do Windows permite instalar dependências ausentes. Um Docker existente é mantido; conflitos de runtime, daemon ou portas interrompem a operação para ajuste manual.
-
-### Autorizar o GitHub uma vez
-
-O servidor cria uma chave SSH exclusiva e mostra **somente sua parte pública**. A primeira execução pode terminar com código `3`, indicando que falta concluir essa autorização.
-
-1. Abra `https://github.com/psilvacgr/brasa-mesa-ia/settings/keys`.
-2. Use **Add deploy key**, informe um nome como `Brasa Linux` e cole a chave pública exibida no terminal.
-3. Deixe **Allow write access desmarcado**. O servidor precisa somente ler esse repositório.
-4. Execute novamente `instalar-brasa.cmd`.
-
-Para mostrar a mesma chave pública depois, no servidor:
+No Linux, execute na pasta do projeto. Informe a origem pública da instalação e, para adotar uma instalação anterior, o diretório existente. O exemplo lê ambos no terminal.
 
 ```bash
-sudo brasa github-key
+read -r -p 'Origem HTTPS da instalação, com a porta: ' origem
+read -r -p 'Pasta da instalação a adotar: ' pasta
+sudo bash installer/install.sh --public-url "$origem" --adopt "$pasta"
 ```
 
-Não copie a chave privada, senha SSH ou chave OpenAI para o chat, para o repositório ou para o Raspberry. A autenticação SSH do GitHub mantém a verificação da chave oficial de host; não há desativação dessa verificação para contornar falhas de rede ou acesso.
+Para uma instalação nova, omita `--adopt`. A opção `--install-dependencies` permite instalar dependências ausentes. O servidor precisa de Ubuntu 22.04 ou mais recente, Python 3.10+, systemd e Docker com Compose. Na implantação por IPv4, confira a disponibilidade das portas 80 e 8443 conforme o [guia de HTTPS por IP](ACESSO_POR_IP.md).
 
-## 2. Adoção da instalação existente e HTTPS
+## 2. Atualizações
 
-Por padrão, o instalador procura `/home/operador/apps/brasa-mesa-ia`. Quando essa instalação existe, importa sua configuração e identifica o volume de dados do projeto Docker `brasa-mesa-ia`. A pasta de origem não é apagada, limpa nem sobrescrita por um `git reset`.
-
-A execução direta no Linux permite indicar a origem explicitamente:
-
-```bash
-sudo bash installer/install.sh --adopt /home/operador/apps/brasa-mesa-ia
-```
-
-Para permitir a instalação de dependências ausentes:
-
-```bash
-sudo bash installer/install.sh --install-dependencies --adopt /home/operador/apps/brasa-mesa-ia
-```
-
-Uma adoção com caminho de banco diferente, backend exposto fora do loopback, volume não identificado ou outros serviços Compose além dos esperados é interrompida. O instalador não remove outros serviços para liberar portas.
-
-As portas TCP **80 e 8443** precisam estar disponíveis no host e liberadas no firewall/NAT. A porta 80 atende aos desafios de emissão e renovação do certificado; a aplicação atende em HTTPS pela 8443. O proxy Caddy solicita um certificado público válido para o IP. Não há fallback para certificado autossinado nem opção de ignorar validação TLS.
-
-O instalador só habilita o timer do servidor depois de confirmar aplicação saudável e acesso HTTPS válido. Se a emissão ainda não tiver sido confirmada, confira os registros e o acesso às portas e retome pelo gerenciador; não é necessário desabilitar o Site do ChatGPT.
-
-## 3. Como as atualizações funcionam
-
-| Componente | Origem da atualização | Janela diária |
-| --- | --- | --- |
-| Servidor Linux | Repositório privado, `main`, por chave SSH somente de leitura | 04h de `America/Cuiaba`, com até 15 minutos de variação. |
-| Raspberry | Servidor HTTPS já pareado, usando a credencial limitada do dispositivo | 05h de `America/Cuiaba`, com até 5 minutos de variação. |
-
-Os timers usam `Persistent=false`: uma verificação perdida enquanto o equipamento estava desligado não é executada automaticamente fora da próxima janela. Uma tentativa adiada por atendimento em andamento também não força a interrupção mais tarde; é possível tentar manualmente quando o equipamento estiver livre.
-
-No servidor, o gerenciador valida o commit completo e aceita somente avanço em linha reta a partir da revisão confiável. Um histórico reescrito ou checkout isolado alterado bloqueia a atualização, sem apagar arquivos locais. Publicar na `main` não faz uma implantação imediata: o timer ou o comando manual inicia o processo.
+A instalação gerenciada requer lançamentos assinados pelo publicador. O administrador escolhe se quer habilitar a verificação agendada. O cliente Raspberry verifica o pacote na origem HTTPS já pareada. As verificações agendadas do servidor e do cliente seguem suas janelas de manutenção.
 
 A imagem candidata é construída antes da troca, mantendo a versão atual atendendo durante a preparação. Para ativar uma nova versão, o gerenciador verifica a disponibilidade novamente, fecha o proxy e para a aplicação do projeto, gera um snapshot consistente do banco e inicia a candidata. Somente depois das verificações de saúde e banco o tráfego é reaberto e o HTTPS é conferido.
 
@@ -92,7 +32,7 @@ Falha antes da abertura do tráfego permite recuperar a geração e o snapshot p
 
 O Raspberry consulta apenas `/api/client-update/manifest` e `/api/client-update/package` na origem HTTPS pareada. O manifesto informa revisão, SHA256 e tamanho; não manda buscar outro endereço. O cliente valida certificado, checksum, limites e caminhos do ZIP, prepara a versão e as dependências fora da versão ativa, verifica novamente a quietude e reinicia o serviço. Se a nova revisão não responder à verificação local, reativa a versão anterior. Pareamento e configuração privada permanecem fora dessa troca.
 
-## 4. Operar o servidor
+## 3. Operar o servidor
 
 Execute no terminal SSH:
 
@@ -106,7 +46,7 @@ sudo brasa rollback
 
 - `status` mostra revisão instalada, revisão anterior, timer e prontidão para atualização, sem imprimir credenciais.
 - `update` busca e aplica uma nova revisão quando a janela de manutenção estiver disponível.
-- `rollback` troca o **código** pela geração anterior, preservando o banco atual. Não é uma restauração de histórico de pedidos. Depois do rollback, o timer é pausado para não reaplicar a `main` na madrugada seguinte; use `auto-update on` quando decidir voltar ao fluxo normal.
+- `rollback` troca o **código** pela geração anterior, preservando o banco atual. Não é uma restauração de histórico de pedidos. Depois do rollback, o timer é pausado para não reaplicar o lançamento na madrugada seguinte; use `auto-update on` quando decidir voltar ao fluxo normal.
 - `--allow-busy`, disponível nos comandos manuais de instalação, atualização e rollback do gerenciador, permite uma interrupção planejada. Não é usado pelo timer. Combine a parada com a operação do restaurante antes de utilizá-lo.
 
 Para conferir agendamento e registros:
@@ -131,7 +71,7 @@ Preencha `OPENAI_API_KEY` nesse editor. Não use comandos que mostrem o arquivo 
 
 O comando manual `sudo brasa update` detecta a configuração editada e pode recriar a aplicação mesmo quando o código já está na mesma revisão, respeitando o controle de disponibilidade. Quando o código não mudou, o timer não aplica sozinho uma edição local de configuração; use a atualização manual. Depois de conferir login, voz e funcionamento do sistema, reative com `sudo brasa auto-update on`. Não existe um comando `brasa configure` nem uma opção `--force` neste gerenciador.
 
-## 5. Instalar e operar o Raspberry
+## 4. Instalar e operar o Raspberry
 
 Use o ZIP atualizado **do cliente**, que contém `install-managed.sh`, `updater.py` e a interface compilada. O ZIP de bootstrap do servidor não é o instalador do totem. O pacote do cliente também pode ser obtido em `/api/client-update/package` no site Linux, após login administrativo.
 

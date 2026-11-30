@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Root-only, single-host manager for the private Brasa repository.
+"""Root-only, single-host manager for the public Brasa repository.
 
 Only stdlib is required on the host. Docker runs exclusively against the local
 Unix socket. User checkouts are imported, never reset or cleaned. Application
@@ -19,7 +19,7 @@ import json
 import math
 import os
 import re
-import shlex
+import stat
 import shutil
 import sqlite3
 import subprocess
@@ -32,10 +32,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-REPOSITORY = 'git@github.com:psilvacgr/brasa-mesa-ia.git'
-GITHUB_KEY = 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n'
+REPOSITORY = 'https://github.com/psilvacgr/brasa-mesa-ia.git'
+LEGACY_REPOSITORY = 'git@github.com:psilvacgr/brasa-mesa-ia.git'
+RELEASE_REF = re.compile(r'refs/tags/brasa-mesa-ia-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})')
 PROJECT = 'brasa-mesa-ia'
-DEFAULT_URL = 'https://192.0.2.10:8443'
 SHA = re.compile(r'^[0-9a-f]{40}$')
 SAFE_VOLUME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,180}$')
 SAFE_IMAGE = re.compile(r'^brasa-mesa-ia:(?:[0-9a-f]{40}|adopted-[0-9A-Za-z-]+)$')
@@ -47,10 +47,6 @@ class Failure(Exception):
 
 
 class Busy(Failure):
-    pass
-
-
-class GitHubPending(Failure):
     pass
 
 
@@ -153,7 +149,7 @@ class Paths:
     @property
     def mirror(self): return self.root / 'repo.git'
     @property
-    def key(self): return self.config / 'github_deploy_key'
+    def signers(self): return self.config / 'release-signers'
 
 
 class Runner:
@@ -221,56 +217,68 @@ class Manager:
                            '-f', directory / 'compose.ip.yaml', '-f', directory / 'compose.installer.json',
                            *args, **kwargs)
 
-    def ensure_key(self):
-        self.prepare()
-        private_write(self.paths.config / 'github_known_hosts', GITHUB_KEY)
-        if not self.paths.key.exists():
-            self.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'brasa-linux-readonly', '-f', self.paths.key])
-        if self.paths.key.is_symlink() or self.paths.key.stat().st_uid != os.geteuid():
-            raise Failure('A chave de acesso precisa pertencer ao administrador local.')
-        self.paths.key.chmod(0o600)
-        public = self.paths.key.with_suffix('.pub')
-        if not public.exists():
-            result = self.run(['ssh-keygen', '-y', '-f', self.paths.key])
-            private_write(public, result.stdout.strip() + '\n')
-        value = public.read_text().strip()
-        if not re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/=]+(?: [^\r\n]*)?', value):
-            raise Failure('A chave pública local está inválida.')
-        return value
-
-    def github_key(self):
-        print(self.ensure_key())
-        print('Cadastre essa chave pública em: https://github.com/psilvacgr/brasa-mesa-ia/settings/keys')
-        print('Use Add deploy key e deixe Allow write access desmarcado. A chave privada fica somente neste servidor.')
-
-    def git_env(self):
-        args = ['ssh', '-F', '/dev/null', '-i', str(self.paths.key), '-o', 'BatchMode=yes',
-                '-o', 'IdentitiesOnly=yes', '-o', 'IdentityAgent=none', '-o', 'PasswordAuthentication=no',
-                '-o', 'KbdInteractiveAuthentication=no', '-o', 'StrictHostKeyChecking=yes',
-                '-o', 'HostKeyAlgorithms=ssh-ed25519', '-o', 'GlobalKnownHostsFile=/dev/null',
-                '-o', f'UserKnownHostsFile={self.paths.config / "github_known_hosts"}']
-        return {'GIT_SSH_COMMAND': shlex.join(args)}
+    def check_signers(self):
+        path = self.paths.signers
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            raise Failure('Provisione a chave pública de publicação confiável em /etc/brasa-mesa-ia/release-signers. Consulte docs/ATUALIZACOES_ASSINADAS.md.') from None
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+            raise Failure('O arquivo de signatários precisa ser regular e controlado pelo administrador.')
+        lines = path.read_text().splitlines()
+        if not lines or not all(re.fullmatch(r'brasa-release ssh-ed25519 [A-Za-z0-9+/]+={0,2}(?: [^\r\n]+)?', line)
+                                for line in lines):
+            raise Failure('Cada linha de release-signers deve conter brasa-release e uma chave pública SSH Ed25519.')
 
     def git(self, *args, **kwargs):
-        return self.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.file.allow=never',
-                         '--git-dir', self.paths.mirror, *args], env=self.git_env(), **kwargs)
+        return self.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.allow=never',
+                         '-c', 'protocol.https.allow=always', '-c', 'http.followRedirects=false',
+                         '-c', 'credential.helper=', '--git-dir', self.paths.mirror, *args], **kwargs)
 
-    def fetch_release(self, state):
-        self.ensure_key()
+    def fetch_release(self, state, accept_history_change=None):
+        self.check_signers()
         if not self.paths.mirror.exists():
             self.run(['git', 'init', '--bare', self.paths.mirror])
             self.git('remote', 'add', 'origin', REPOSITORY)
-        if self.git('remote', 'get-url', 'origin').stdout.strip() != REPOSITORY:
-            raise Failure('A origem Git privada não corresponde ao repositório esperado.')
-        result = self.git('fetch', '--no-tags', 'origin', 'refs/heads/main:refs/remotes/origin/main', check=False)
-        if result.returncode:
-            raise GitHubPending('Acesso ao GitHub não disponível. Execute sudo brasa github-key, cadastre a chave de leitura e repita o comando. Confira também a rede e a chave oficial de host; a verificação SSH permanece ativa.')
-        revision = self.git('rev-parse', '--verify', 'refs/remotes/origin/main^{commit}').stdout.strip()
-        if not SHA.fullmatch(revision):
-            raise Failure('O GitHub não retornou um commit completo válido.')
+        remote = self.git('remote', 'get-url', 'origin').stdout.strip()
+        if remote == LEGACY_REPOSITORY:
+            self.git('remote', 'set-url', 'origin', REPOSITORY)
+        elif remote != REPOSITORY:
+            raise Failure('A origem Git não corresponde ao repositório de publicação esperado.')
+        advertised = self.git('ls-remote', '--refs', '--tags', 'origin', 'refs/tags/brasa-mesa-ia-v*')
+        versions = {}
+        for line in advertised.stdout.splitlines():
+            oid, _, ref = line.partition('\t')
+            match = RELEASE_REF.fullmatch(ref)
+            if match and SHA.fullmatch(oid):
+                versions[tuple(map(int, match.groups()))] = (oid, ref)
+        if not versions:
+            raise Failure('Nenhuma versão brasa-mesa-ia-vX.Y.Z foi publicada. Instalação gerenciada interrompida.')
+        oid, ref = versions[max(versions)]
+        self.git('fetch', '--no-tags', '--no-recurse-submodules', 'origin', ref)
+        fetched = self.git('rev-parse', '--verify', 'FETCH_HEAD').stdout.strip()
+        if fetched != oid or self.git('cat-file', '-t', oid).stdout.strip() != 'tag':
+            raise Failure('A versão mudou durante a consulta ou não é uma tag anotada. Nenhuma versão foi executada.')
+        # Trust only SSH release keys from the local, independently provisioned file.
+        verified = self.git('-c', f'gpg.ssh.allowedSignersFile={self.paths.signers}',
+                            '-c', 'gpg.minTrustLevel=fully', '-c', 'gpg.openpgp.program=/bin/false',
+                            '-c', 'gpg.x509.program=/bin/false', 'verify-tag', oid, check=False)
+        if verified.returncode:
+            raise Failure('A assinatura da versão não corresponde a uma chave de publicação confiável.')
+        contents = self.git('cat-file', 'tag', oid).stdout
+        header = contents.split('\n\n', 1)[0].splitlines()
+        tag_name = ref.removeprefix('refs/tags/')
+        revision = self.git('rev-parse', '--verify', f'{oid}^{{commit}}').stdout.strip()
+        if (not SHA.fullmatch(revision) or header[:3] != [f'object {revision}', 'type commit', f'tag {tag_name}']
+                or not contents.rstrip().endswith('-----END SSH SIGNATURE-----')):
+            raise Failure('A tag assinada não identifica a versão e o commit anunciados.')
         trusted = state.get('trusted_revision')
-        if trusted and (not SHA.fullmatch(trusted) or self.git('merge-base', '--is-ancestor', trusted, revision, check=False).returncode):
-            raise Failure('A branch main deixou de avançar em linha reta. Atualização bloqueada; revise o histórico no GitHub.')
+        if accept_history_change is not None and accept_history_change != revision:
+            raise Failure('O commit assinado não corresponde ao SHA aprovado para a migração.')
+        if trusted and (not SHA.fullmatch(trusted) or
+                        self.git('merge-base', '--is-ancestor', trusted, revision, check=False).returncode):
+            if accept_history_change != revision:
+                raise Failure('O histórico divergiu. Verifique a migração antes de autorizar o SHA exato da versão assinada.')
         release = self.paths.root / 'releases' / revision
         if not release.exists():
             self.git('worktree', 'add', '--detach', release, revision)
@@ -285,7 +293,8 @@ class Manager:
 
     def import_environment(self, source, origin, *, fallback=None):
         url, address = public_origin(origin)
-        if self.paths.env.exists():
+        existing = self.paths.env.exists()
+        if existing:
             if self.paths.env.is_symlink():
                 raise Failure('O arquivo de configuração não pode ser link simbólico.')
             original = self.paths.env.read_bytes()
@@ -293,7 +302,8 @@ class Manager:
             imported = source / '.env'
             if imported.is_symlink():
                 raise Failure('O .env a importar não pode ser link simbólico.')
-            template = imported if imported.is_file() else source / '.env.example'
+            existing = imported.is_file()
+            template = imported if existing else source / '.env.example'
             if not template.exists() and not template.is_symlink() and fallback is not None:
                 template = fallback / '.env.example'
             if not template.is_file() or template.is_symlink():
@@ -301,6 +311,11 @@ class Manager:
             original = template.read_bytes()
         private_write(self.paths.config / 'backups' / f'server-before-install-{stamp()}.env', original)
         original_text = original.decode('utf-8')
+        if existing:
+            configured_url = env_value(original_text, 'PUBLIC_BASE_URL').rstrip('/')
+            configured_ip = env_value(original_text, 'BRASA_IP')
+            if configured_url not in ('', url) or configured_ip not in ('', address):
+                raise Failure('A origem informada difere da configuração existente. Confira o destino antes de prosseguir.')
         if env_value(original_text, 'MESA_DB_PATH') not in ('', '/data/mesa.sqlite3'):
             raise Failure('A instalação existente usa outro caminho de banco. Adoção automática interrompida sem alterar os dados.')
         text = patch_env(original_text, {'PUBLIC_BASE_URL': url, 'MESA_DEVELOPMENT': '0',
@@ -731,7 +746,7 @@ class Manager:
         source = self.paths.root / 'releases' / slot['revision'] / 'installer'
         destination = self.paths.root / 'installer'
         private_dir(destination)
-        names = ('db_tasks.py', 'github_known_hosts', 'install.sh', 'manager.py')
+        names = ('db_tasks.py', 'install.sh', 'manager.py')
         if not all((source / name).is_file() and not (source / name).is_symlink() for name in names):
             raise Failure('Aplicação saudável; arquivos do gerenciador ausentes no commit. O gerenciador anterior foi mantido.')
         # The process already loaded its own source. Replace manager.py last,
@@ -740,6 +755,7 @@ class Manager:
             private_write(destination / name, (source / name).read_bytes())
 
     def install(self, source, origin, *, allow_busy=False):
+        origin, _ = public_origin(origin)
         self.prepare()
         source = source.resolve()
         if source.exists() and not source.is_dir():
@@ -752,7 +768,6 @@ class Manager:
             self.update(automatic=False, allow_busy=allow_busy)
             if not self.tls_status():
                 raise Failure('HTTPS público ainda não confirmado; confira a emissão do certificado antes de ativar o timer.')
-            self.auto_update(True)
             return
         self.audit_ports()
         revision, release = self.fetch_release(state)
@@ -780,16 +795,17 @@ class Manager:
         self.activate(state, candidate, initial=True, allow_busy=allow_busy, state_before=prior_state,
                       environment_before=original_environment, environment_after=candidate_environment)
         self.refresh_installer(candidate)
-        self.auto_update(True)
 
-    def update(self, *, automatic=False, allow_busy=False):
+    def update(self, *, automatic=False, allow_busy=False, accept_history_change=None):
         self.prepare()
         state = self.read_state()
+        if automatic and (accept_history_change is not None or not state.get('signed_updates_opt_in')):
+            return
         self.recover_pending(state)
         old = state.get('current')
         if not old:
             raise Failure('Execute primeiro sudo brasa install --adopt CAMINHO.')
-        revision, release = self.fetch_release(state)
+        revision, release = self.fetch_release(state, accept_history_change)
         applied_environment = Path(old['generation'], 'server.env.snapshot').read_bytes()
         edited_environment = self.paths.env.read_bytes()
         validate_environment(edited_environment.decode('utf-8'))
@@ -797,7 +813,7 @@ class Manager:
         configuration_changed = applied_environment != edited_environment
         if not source_changed and (automatic or not configuration_changed):
             if not automatic:
-                print('A versão instalada já corresponde à main.')
+                print('A versão assinada mais recente já está instalada.')
             if state.get('https_verified') and not state.get('traffic_pending'):
                 self.refresh_installer(old)
             return
@@ -836,9 +852,18 @@ class Manager:
             raise Failure('Rollback de código concluído, mas não foi possível pausar o timer. Execute sudo brasa auto-update off antes da próxima janela.') from None
 
     def auto_update(self, enabled):
-        if not self.read_state().get('current'):
+        state = self.read_state()
+        if enabled and not state.get('current'):
             raise Failure('Instale e valide a aplicação antes de habilitar atualização automática.')
+        if enabled:
+            self.check_signers()
+        else:
+            state['signed_updates_opt_in'] = False
+            self.save_state(state)
         self.run(['systemctl', 'enable' if enabled else 'disable', '--now', 'brasa-mesa-update.timer'])
+        if enabled:
+            state['signed_updates_opt_in'] = True
+            self.save_state(state)
         print('Atualização automática ' + ('ativada: diariamente às 04h de America/Cuiaba, com até 15min de variação.' if enabled else 'desativada.'))
 
     def status(self):
@@ -847,7 +872,7 @@ class Manager:
         timer = self.run(['systemctl', 'is-enabled', 'brasa-mesa-update.timer'], check=False).returncode == 0
         result = {'installed': bool(current), 'revision': current['revision'] if current else None,
                   'previous_revision': state['previous']['revision'] if state.get('previous') else None,
-                  'auto_update': timer, 'pending_recovery': self.paths.journal.exists(),
+                  'auto_update': timer and bool(state.get('signed_updates_opt_in')), 'pending_recovery': self.paths.journal.exists(),
                   'traffic_pending': state.get('traffic_pending', False),
                   'https_verified_at_last_change': state.get('https_verified', False)}
         if current:
@@ -876,20 +901,20 @@ def operation_lock(path):
 
 def main(argv=None):
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description='Instalação e atualização privada do Brasa · Mesa IA')
+    parser = argparse.ArgumentParser(description='Instalação e atualização assinada do Brasa · Mesa IA')
     commands = parser.add_subparsers(dest='command', required=True)
     install = commands.add_parser('install')
-    install.add_argument('--adopt', type=Path, default=Path('/home/operador/apps/brasa-mesa-ia'))
-    install.add_argument('--public-url', default=DEFAULT_URL)
+    install.add_argument('--adopt', type=Path, default=Path.cwd())
+    install.add_argument('--public-url', required=True)
     install.add_argument('--allow-busy', action='store_true')
     update = commands.add_parser('update')
     group = update.add_mutually_exclusive_group()
     group.add_argument('--automatic', action='store_true')
     group.add_argument('--allow-busy', action='store_true')
+    group.add_argument('--accept-history-change', metavar='SHA', help='Aprova a migração para este commit assinado exato.')
     rollback = commands.add_parser('rollback')
     rollback.add_argument('--allow-busy', action='store_true')
     commands.add_parser('status')
-    commands.add_parser('github-key')
     auto = commands.add_parser('auto-update')
     auto.add_argument('setting', choices=['on', 'off'])
     args = parser.parse_args(argv)
@@ -901,23 +926,16 @@ def main(argv=None):
             if args.command == 'install':
                 manager.install(args.adopt, args.public_url, allow_busy=args.allow_busy)
             elif args.command == 'update':
-                manager.update(automatic=args.automatic, allow_busy=args.allow_busy)
+                manager.update(automatic=args.automatic, allow_busy=args.allow_busy, accept_history_change=args.accept_history_change)
             elif args.command == 'rollback':
                 manager.rollback(allow_busy=args.allow_busy)
             elif args.command == 'auto-update':
                 manager.auto_update(args.setting == 'on')
-            elif args.command == 'github-key':
-                manager.github_key()
             else:
                 manager.status()
     except Busy as error:
         print(str(error), file=sys.stderr)
         return 0 if args.command == 'update' and args.automatic else 2
-    except GitHubPending as error:
-        print(str(error), file=sys.stderr)
-        if args.command == 'install':
-            manager.github_key()
-        return 3
     except (Failure, OSError, ValueError, KeyError, sqlite3.Error, KeyboardInterrupt) as error:
         print(str(error) if isinstance(error, Failure) else 'Operação interrompida. Execute sudo brasa status antes de tentar novamente; configurações e backups foram preservados.', file=sys.stderr)
         return 1

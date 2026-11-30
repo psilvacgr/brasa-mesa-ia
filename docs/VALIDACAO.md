@@ -1,6 +1,12 @@
 # Validação da edição Linux
 
-Verificações executadas no ambiente de desenvolvimento:
+## Revisão para publicação pública
+
+Em 30 de novembro de 2026, as suítes locais passaram com **394 testes Python e 74 testes JavaScript**. A compilação TypeScript/Vite, a verificação das entradas de distribuição e a geração dos dois ZIPs também passaram. As verificações cobriram assinatura do atualizador com chaves descartáveis de teste, exclusão de arquivos extras e rejeição de links simbólicos nas entradas selecionadas e preservação da origem já configurada. A validação ocorreu em ambiente de desenvolvimento, sem acessar o servidor do restaurante. Certificado público, implantação em equipamento real, áudio e GPIO precisam de homologação no destino.
+
+## Validação anterior da edição Linux
+
+Verificações executadas no ambiente de desenvolvimento em uma revisão anterior:
 
 | Verificação | Resultado |
 | --- | --- |
@@ -31,6 +37,6 @@ Limites desta validação:
 - Não foram executadas chamadas pagas à OpenAI nesta edição, nem gravado áudio real.
 - Instalação no servidor de destino, DNS, certificado HTTPS, reinício automático, microfone, saída de áudio e botão físico ainda precisam seguir o roteiro de homologação.
 
-Nesta versão, o instalador principal usa GitHub privado e HTTPS por IP; DNS não é necessário para esse modo. A revisão incluiu pin oficial do host GitHub, isolamento da deploy key no servidor, pacotes sem segredos e testes de recuperação antes/depois da abertura do tráfego. Os testes são locais e simulados onde dependem de Docker, SSH e systemd, e não constituem confirmação de ativação no servidor.
+Este relatório descreve uma validação anterior à publicação do repositório. O transporte, a política de atualização e os padrões do instalador mudaram desde então. Consulte [versões assinadas e migração](ATUALIZACOES_ASSINADAS.md) para o procedimento atual.
 
 O Site original no ChatGPT permanece publicado, com banco independente. Nenhum processo deste pacote o desativa ou migra seus dados automaticamente.

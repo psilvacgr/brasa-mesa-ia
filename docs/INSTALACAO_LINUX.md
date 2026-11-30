@@ -1,6 +1,6 @@
 # Instalação em servidor Linux
 
-Para instalação, adoção do projeto já existente e atualizações automáticas pelo GitHub privado, prefira o [instalador gerenciado](INSTALADOR_ATUALIZACOES.md). Este guia mantém os comandos da implantação manual; depois de adotar o gerenciador, use `sudo brasa` para manter os arquivos de execução e as versões consistentes.
+Este guia cobre a instalação manual a partir de uma cópia de código revisada. Para a instalação gerenciada ou adoção de uma instalação existente, consulte o [instalador](INSTALADOR_ATUALIZACOES.md) e os [requisitos de confiança dos lançamentos](ATUALIZACOES_ASSINADAS.md).
 
 Este procedimento prepara uma instalação independente. O Site atual do ChatGPT deve permanecer ativo durante os testes. Antes de executar em produção, defina o servidor, usuário/porta SSH e domínio; verifique se já existe um proxy nas portas 80 e 443.
 
@@ -9,7 +9,7 @@ Para testar sem domínio, com certificado público e acesso por IP na porta 8443
 ## Pré-requisitos
 
 - Servidor Linux com Docker Engine e o plugin Docker Compose instalados pelo procedimento oficial da distribuição.
-- Acesso ao repositório privado autorizado para a conta usada no servidor.
+- Acesso HTTPS ao repositório público para obter o código.
 - Domínio com DNS apontando para o servidor, quando a opção Caddy for usada.
 - Acesso HTTPS de saída para a OpenAI e acesso de rede dos totens ao domínio.
 
@@ -32,7 +32,7 @@ O último comando é necessário quando o Swarm estiver ativo e deve ser executa
 No diretório escolhido para a aplicação:
 
 ```bash
-git clone git@github.com:psilvacgr/brasa-mesa-ia.git
+git clone https://github.com/psilvacgr/brasa-mesa-ia.git
 cd brasa-mesa-ia
 umask 077
 cp .env.example .env

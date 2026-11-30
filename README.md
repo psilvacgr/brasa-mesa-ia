@@ -17,9 +17,9 @@ O catálogo inicial tem quatro hambúrgueres, refrigerantes, sucos e águas. A B
 
 ## Instalação
 
-Para instalar e atualizar a partir deste GitHub privado, use o [instalador gerenciado](docs/INSTALADOR_ATUALIZACOES.md). No Windows, extraia o pacote do instalador e abra `installer/instalar-brasa.cmd`; ele envia os arquivos por SSH e inicia o procedimento no servidor. A autorização de leitura do GitHub é feita uma vez com uma chave pública gerada no próprio servidor.
+Para usar o [instalador gerenciado](docs/INSTALADOR_ATUALIZACOES.md), obtenha o instalador e a chave pública de lançamento por um canal de confiança. O operador informa o destino. O servidor baixa por HTTPS e verifica a assinatura da versão. A instalação gerenciada precisa de uma versão assinada disponível.
 
-Após uma instalação validada, o servidor verifica a `main` diariamente às 04h de `America/Cuiaba`, com até 15 minutos de variação. O cliente Raspberry verifica às 05h, com até cinco minutos de variação, e recebe somente o pacote do cliente pelo servidor pareado. As duas atualizações aguardam uma janela sem atendimento. A chave OpenAI e a credencial GitHub ficam somente no servidor.
+O agendamento de atualizações do servidor é opcional. O Raspberry recebe seu pacote do servidor já pareado e aguarda uma janela sem atendimento. Consulte [versões assinadas e migração](docs/ATUALIZACOES_ASSINADAS.md) antes de atualizar uma instalação anterior.
 
 Para a instalação manual, siga:
 
@@ -73,3 +73,7 @@ npm run package:release
 ```
 
 O pacote `brasa_mesa_ia_linux_v2.zip` inclui servidor, fontes, interface compilada e documentação. O pacote `brasa_mesa_ia_raspberry_cliente_v2.zip` contém apenas o cliente e a interface pública; a configuração do dispositivo é criada depois do pareamento.
+
+## Licença
+
+O código próprio do Brasa · Mesa IA está disponível sob a [licença MIT](LICENSE). As fotografias têm [créditos e licença próprios](public/images/CREDITS.md). Cada dependência mantém sua licença de origem.

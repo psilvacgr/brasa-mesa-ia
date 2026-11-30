@@ -11,6 +11,13 @@ __pycache__/
 *.pyc
 *.sqlite*
 *.db
+*.env
+device.json
+id_ed25519
+id_rsa
+github_deploy_key
+*.pfx
+*.p12
 *.pem
 *.key
 data/
@@ -20,3 +27,4 @@ raspberry/config.json
 raspberry/web/
 *.log
 .DS_Store
+graphify-out/

@@ -8,7 +8,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -25,6 +24,9 @@ spec.loader.exec_module(manager)
 
 OLD = 'a' * 40
 NEW = 'b' * 40
+# The public-origin validator requires a globally routable IP. These tests
+# only parse this well-known address; the HTTP tests use a mocked opener.
+TEST_URL = 'https://1.1.1.1:8443'
 
 
 def ready_status(**changes):
@@ -39,8 +41,8 @@ class FakeManager(manager.Manager):
     def __init__(self, paths):
         super().__init__(paths)
         self.prepare()
-        manager.private_write(self.paths.env, 'PUBLIC_BASE_URL=https://192.0.2.10:8443\n'
-                              'BRASA_IP=192.0.2.10\nMESA_DEVELOPMENT=0\n'
+        manager.private_write(self.paths.env, 'PUBLIC_BASE_URL=https://1.1.1.1:8443\n'
+                              'BRASA_IP=1.1.1.1\nMESA_DEVELOPMENT=0\n'
                               'MESA_DB_PATH=/data/mesa.sqlite3\nOPENAI_API_KEY=PRIVATE_KEY_SENTINEL\n')
         self.events = []
         self.running = set()
@@ -165,16 +167,16 @@ class PathsCase(unittest.TestCase):
 
 class PrimitiveTests(PathsCase):
     def test_public_origin_accepts_public_ip_and_normalizes_one_trailing_slash(self):
-        self.assertEqual(manager.public_origin('https://192.0.2.10:8443/'),
-                         ('https://192.0.2.10:8443', '192.0.2.10'))
+        self.assertEqual(manager.public_origin('https://1.1.1.1:8443/'),
+                         ('https://1.1.1.1:8443', '1.1.1.1'))
 
     def test_public_origin_rejects_unusable_or_credential_bearing_origins(self):
-        rejected = ['http://192.0.2.10:8443', 'https://192.0.2.10', 'https://192.0.2.10:443',
+        rejected = ['http://1.1.1.1:8443', 'https://1.1.1.1', 'https://1.1.1.1:443',
                     'https://127.0.0.1:8443', 'https://192.168.1.20:8443', 'https://100.64.0.1:8443',
                     'https://example.com:8443', 'https://[2606:4700::1111]:8443',
-                    'https://u:p@192.0.2.10:8443', 'https://192.0.2.10:8443/path',
-                    'https://192.0.2.10:8443?key=value', 'https://192.0.2.10:8443#x',
-                    ' https://192.0.2.10:8443', 'https://192.0.2.10:8443 ']
+                    'https://u:p@1.1.1.1:8443', 'https://1.1.1.1:8443/path',
+                    'https://1.1.1.1:8443?key=value', 'https://1.1.1.1:8443#x',
+                    ' https://1.1.1.1:8443', 'https://1.1.1.1:8443 ']
         for value in rejected:
             with self.subTest(value=value):
                 with self.assertRaises(manager.Failure):
@@ -184,34 +186,34 @@ class PrimitiveTests(PathsCase):
         marker = self.base / 'MUST_NOT_EXIST'
         secret = f'export OPENAI_API_KEY="PRIVATE_KEY_$(touch {marker})"\n'
         old = '# keep comment\n' + secret + ' export PUBLIC_BASE_URL = https://old.example\nOTHER=`whoami`\n'
-        patched = manager.patch_env(old, {'PUBLIC_BASE_URL': manager.DEFAULT_URL, 'MESA_DEVELOPMENT': '0'})
+        patched = manager.patch_env(old, {'PUBLIC_BASE_URL': TEST_URL, 'MESA_DEVELOPMENT': '0'})
         self.assertIn(secret, patched)
         self.assertIn('# keep comment\n', patched)
         self.assertIn('OTHER=`whoami`\n', patched)
-        self.assertIn('PUBLIC_BASE_URL=' + manager.DEFAULT_URL, patched)
+        self.assertIn('PUBLIC_BASE_URL=' + TEST_URL, patched)
         self.assertNotIn('https://old.example', patched)
-        self.assertEqual(manager.env_value(patched, 'PUBLIC_BASE_URL'), manager.DEFAULT_URL)
-        self.assertEqual(manager.patch_env(patched, {'PUBLIC_BASE_URL': manager.DEFAULT_URL, 'MESA_DEVELOPMENT': '0'}), patched)
+        self.assertEqual(manager.env_value(patched, 'PUBLIC_BASE_URL'), TEST_URL)
+        self.assertEqual(manager.patch_env(patched, {'PUBLIC_BASE_URL': TEST_URL, 'MESA_DEVELOPMENT': '0'}), patched)
         self.assertFalse(marker.exists())
 
     def test_env_patch_replaces_duplicate_exported_keys_and_rejects_newline_injection(self):
         result = manager.patch_env('PUBLIC_BASE_URL=old\n  export PUBLIC_BASE_URL = also-old\n',
-                                   {'PUBLIC_BASE_URL': manager.DEFAULT_URL})
-        self.assertEqual(result.count('PUBLIC_BASE_URL=' + manager.DEFAULT_URL), 2)
+                                   {'PUBLIC_BASE_URL': TEST_URL})
+        self.assertEqual(result.count('PUBLIC_BASE_URL=' + TEST_URL), 2)
         for changes in ({'bad-name': 'value'}, {'OK': 'one\nPASSWORD=leak'}, {'OK': 'one\rOTHER=leak'}):
             with self.subTest(changes=changes):
                 with self.assertRaises(manager.Failure):
                     manager.patch_env('', changes)
 
     def test_validate_environment_accepts_consistent_production_configuration(self):
-        value = ('PUBLIC_BASE_URL=https://192.0.2.10:8443\nBRASA_IP=192.0.2.10\n'
+        value = ('PUBLIC_BASE_URL=https://1.1.1.1:8443\nBRASA_IP=1.1.1.1\n'
                  'MESA_DEVELOPMENT=0\nMESA_DB_PATH=/data/mesa.sqlite3\nOPENAI_API_KEY=PRIVATE_ENV_SENTINEL\n')
-        self.assertEqual(manager.validate_environment(value), manager.DEFAULT_URL)
+        self.assertEqual(manager.validate_environment(value), TEST_URL)
 
     def test_validate_environment_rejects_inconsistent_origin_insecure_mode_and_other_database(self):
-        base = ('PUBLIC_BASE_URL=https://192.0.2.10:8443\nBRASA_IP=192.0.2.10\n'
+        base = ('PUBLIC_BASE_URL=https://1.1.1.1:8443\nBRASA_IP=1.1.1.1\n'
                 'MESA_DEVELOPMENT=0\nMESA_DB_PATH=/data/mesa.sqlite3\n')
-        invalid = [{'PUBLIC_BASE_URL': 'http://192.0.2.10:8443'}, {'BRASA_IP': '192.0.2.11'},
+        invalid = [{'PUBLIC_BASE_URL': 'http://1.1.1.1:8443'}, {'BRASA_IP': '192.0.2.2'},
                    {'BRASA_IP': ''}, {'MESA_DEVELOPMENT': '1'}, {'MESA_DEVELOPMENT': ''},
                    {'MESA_DB_PATH': '/data/another.sqlite3'}, {'MESA_DB_PATH': ''}]
         for changes in invalid:
@@ -255,19 +257,6 @@ class PrimitiveTests(PathsCase):
             with manager.operation_lock(self.paths.lock):
                 pass
         self.assertEqual(target.read_text(), 'preserve')
-
-    def test_git_ssh_configuration_uses_only_pinned_host_and_private_deploy_key(self):
-        instance = manager.Manager(self.paths)
-        args = shlex.split(instance.git_env()['GIT_SSH_COMMAND'])
-        self.assertEqual(args[:3], ['ssh', '-F', '/dev/null'])
-        self.assertIn(str(self.paths.key), args)
-        for option in ('BatchMode=yes', 'IdentitiesOnly=yes', 'IdentityAgent=none',
-                       'PasswordAuthentication=no', 'KbdInteractiveAuthentication=no',
-                       'StrictHostKeyChecking=yes', 'HostKeyAlgorithms=ssh-ed25519',
-                       'GlobalKnownHostsFile=/dev/null',
-                       f'UserKnownHostsFile={self.paths.config / "github_known_hosts"}'):
-            self.assertIn(option, args)
-        self.assertNotIn('accept-new', instance.git_env()['GIT_SSH_COMMAND'])
 
     def test_runner_strips_remote_daemon_agent_and_secret_environment(self):
         captured = {}
@@ -337,7 +326,7 @@ class TLSProbeTests(PathsCase):
         super().setUp()
         self.instance = manager.Manager(self.paths)
         self.instance.prepare()
-        manager.private_write(self.paths.env, 'PUBLIC_BASE_URL=' + manager.DEFAULT_URL + '\n')
+        manager.private_write(self.paths.env, 'PUBLIC_BASE_URL=' + TEST_URL + '\n')
 
     def response(self, body, status=200):
         response = mock.MagicMock()
@@ -356,18 +345,18 @@ class TLSProbeTests(PathsCase):
                 opener.open.return_value = response
                 with mock.patch.object(manager.urllib.request, 'build_opener', return_value=opener):
                     self.assertEqual(self.instance.tls_status(timeout=0), expected)
-                opener.open.assert_called_once_with(manager.DEFAULT_URL + '/healthz', timeout=5)
+                opener.open.assert_called_once_with(TEST_URL + '/healthz', timeout=5)
                 if status == 200:
                     response.read.assert_called_once_with(4096)
 
     def test_tls_probe_disables_environment_proxy_and_redirect_following(self):
         opener = mock.Mock()
-        opener.open.side_effect = manager.urllib.error.HTTPError(manager.DEFAULT_URL, 302, 'Found', {}, None)
+        opener.open.side_effect = manager.urllib.error.HTTPError(TEST_URL, 302, 'Found', {}, None)
         with mock.patch.object(manager.urllib.request, 'build_opener', return_value=opener) as build:
             self.assertFalse(self.instance.tls_status(timeout=0))
         proxy, redirects = build.call_args.args
         self.assertEqual(proxy.proxies, {})
-        request = manager.urllib.request.Request(manager.DEFAULT_URL + '/healthz')
+        request = manager.urllib.request.Request(TEST_URL + '/healthz')
         self.assertIsNone(redirects.redirect_request(request, None, 302, 'Found', {}, 'https://other.example/'))
 
 
@@ -385,7 +374,7 @@ class EnvironmentImportTests(PathsCase):
     def import_without_prompt(self):
         with mock.patch.object(manager.sys.stdin, 'isatty', return_value=False):
             with mock.patch.object(manager.getpass, 'getpass', side_effect=AssertionError('A noninteractive install must never prompt.')):
-                return self.instance.import_environment(self.source, manager.DEFAULT_URL, fallback=self.release)
+                return self.instance.import_environment(self.source, TEST_URL, fallback=self.release)
 
     def assert_preserved_private_backup(self, original):
         backups = list((self.paths.config / 'backups').glob('server-before-install-*.env'))
@@ -399,12 +388,21 @@ class EnvironmentImportTests(PathsCase):
         original = self.import_without_prompt()
         self.assertEqual(original, self.template)
         configured = self.paths.env.read_text()
-        self.assertEqual(manager.env_value(configured, 'PUBLIC_BASE_URL'), manager.DEFAULT_URL)
+        self.assertEqual(manager.env_value(configured, 'PUBLIC_BASE_URL'), TEST_URL)
         self.assertEqual(manager.env_value(configured, 'MESA_DEVELOPMENT'), '0')
         self.assertEqual(manager.env_value(configured, 'MESA_DB_PATH'), '/data/mesa.sqlite3')
         self.assertEqual(manager.env_value(configured, 'OPENAI_API_KEY'), '')
         self.assertFalse(self.source.exists())
         self.assert_preserved_private_backup(original)
+
+    def test_adoption_refuses_to_replace_an_existing_origin(self):
+        self.source.mkdir()
+        original = b'PUBLIC_BASE_URL=https://previous.example\nBRASA_IP=192.0.2.9\n'
+        (self.source / '.env').write_bytes(original)
+        with self.assertRaisesRegex(manager.Failure, 'origem informada'):
+            self.import_without_prompt()
+        self.assertEqual((self.source / '.env').read_bytes(), original)
+        self.assertFalse(self.paths.env.exists())
 
     def test_existing_server_configuration_has_priority_over_source_and_template(self):
         self.source.mkdir()
@@ -475,10 +473,11 @@ class TransitionTests(PathsCase):
 
     def test_customer_activity_after_build_aborts_before_public_services_stop(self):
         instance = self.instance
-        instance.fetch_release = lambda state: (NEW, self.base / 'release')
+        instance.fetch_release = lambda state, accept_history_change=None: (NEW, self.base / 'release')
         instance.build = lambda revision, release: instance.events.append(('build', revision)) or 'brasa-mesa-ia:' + revision
         instance.make_generation = lambda *args, **kwargs: self.new
         instance.audit_ports = lambda: instance.events.append(('audit',))
+        instance.save_state({**instance.read_state(), "signed_updates_opt_in": True})
         instance.fail_guard_number = 2
         with self.assertRaises(manager.Busy):
             instance.update(automatic=True)
@@ -615,7 +614,7 @@ class TransitionTests(PathsCase):
         (release / 'deploy').mkdir(parents=True, exist_ok=True)
         for name in manager.RUNTIME_FILES:
             (release / name).write_text('fixture runtime file\n')
-        self.instance.fetch_release = lambda state: (OLD, release)
+        self.instance.fetch_release = lambda state, accept_history_change=None: (OLD, release)
         self.instance.build = mock.Mock(side_effect=AssertionError('Unchanged source must not be rebuilt.'))
         self.instance.audit_ports = lambda: self.instance.events.append(('audit',))
 
@@ -630,6 +629,7 @@ class TransitionTests(PathsCase):
         self.assertEqual(self.instance.running, {'app', 'proxy'})
 
     def test_automatic_same_revision_does_not_apply_operator_edits_or_restart_service(self):
+        self.instance.save_state({**self.state, 'signed_updates_opt_in': True})
         self.same_revision_update()
         applied = Path(self.old['generation'], 'server.env.snapshot').read_bytes()
         edited = applied + b'OPENAI_VOICE=alloy\n'

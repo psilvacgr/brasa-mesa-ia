@@ -1,41 +1,62 @@
-"""Build explicit source/server and Raspberry client deliverables without runtime state."""
+"""Package only reviewed source files and the assets emitted by the frontend build."""
 import hashlib
 import importlib.util
 import json
+import os
+import sys
 from pathlib import Path
-import zipfile
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from deploy.package_client import MAX_UNCOMPRESSED_BYTES, PACKAGE_ROOT, client_entries, regular_bytes, web_files, write_archive
+
 spec = importlib.util.spec_from_file_location('release_check', ROOT / 'scripts/check-release.py')
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
-files = check.source_files()
-problems = check.inspect(files + list((ROOT / 'raspberry/web').rglob('*.js')))
-if problems:
-    raise SystemExit('\n'.join(problems))
-if not (ROOT / 'dist/index.html').is_file() or not (ROOT / 'raspberry/web/index.html').is_file():
-    raise SystemExit('Execute npm run build:raspberry antes de empacotar.')
-output = ROOT / 'outputs'
-output.mkdir(exist_ok=True)
-server_zip = output / 'brasa_mesa_ia_linux_v2.zip'
-with zipfile.ZipFile(server_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
-    for path in files:
-        archive.write(path, Path('brasa-mesa-ia') / path.relative_to(ROOT))
-    for path in sorted((ROOT / 'dist').rglob('*')):
-        if path.is_file():
-            archive.write(path, Path('brasa-mesa-ia') / path.relative_to(ROOT))
-client_zip = output / 'brasa_mesa_ia_raspberry_cliente_v2.zip'
-allowed = {'client.py', 'requirements.txt', 'install.sh', 'start.sh', 'kiosk.sh',
-           'config.example.json', 'brasa-mesa-cliente.service.example', 'README.md', 'updater.py', 'install-managed.sh'}
-with zipfile.ZipFile(client_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
-    for name in sorted(allowed):
-        path = ROOT / 'raspberry' / name
-        archive.write(path, Path('brasa-mesa-ia-cliente') / name)
-    for path in sorted((ROOT / 'raspberry/web').rglob('*')):
-        if path.is_file():
-            archive.write(path, Path('brasa-mesa-ia-cliente') / path.relative_to(ROOT / 'raspberry'))
-for path in [server_zip, client_zip]:
-    with zipfile.ZipFile(path) as archive:
-        assert archive.testzip() is None
-    print(json.dumps({'file': str(path), 'bytes': path.stat().st_size,
-                      'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}))
+
+
+def build_release():
+    root = check.ROOT
+    # Validate both snapshots before replacing either published file.
+    client = client_entries(root / 'raspberry', root / 'raspberry/web')
+    server = {}
+    remaining = MAX_UNCOMPRESSED_BYTES
+    for path in check.source_files():
+        name = path.relative_to(root).as_posix()
+        data = check.checked_source(path, remaining)
+        server[name] = data
+        remaining -= len(data)
+
+    dist = root / 'dist'
+    names = web_files(dist)
+    client_ui = {name[4:] for name in client if name.startswith('web/')}
+    if client_ui != set(names):
+        raise ValueError('As interfaces diferem; execute npm run build:raspberry.')
+    for name in ['.vite/manifest.json', *names]:
+        data = regular_bytes(dist, name, remaining)
+        if name in client_ui and data != client['web/' + name]:
+            raise ValueError('As interfaces diferem; execute npm run build:raspberry.')
+        server['dist/' + name] = data
+        remaining -= len(data)
+    output = root / 'outputs'
+    if output.is_symlink():
+        raise ValueError('A pasta de saída não pode ser um link simbólico.')
+    output.mkdir(exist_ok=True)
+    archives = [('brasa_mesa_ia_linux_v2.zip', 'brasa-mesa-ia', server),
+                ('brasa_mesa_ia_raspberry_cliente_v2.zip', PACKAGE_ROOT, client)]
+    with TemporaryDirectory(dir=output) as staging:
+        for filename, prefix, entries in archives:
+            write_archive(Path(staging) / filename, prefix, entries)
+        for filename, _, _ in archives:
+            target = output / filename
+            os.replace(Path(staging) / filename, target)
+            print(json.dumps({'file': str(target), 'bytes': target.stat().st_size,
+                              'sha256': hashlib.sha256(target.read_bytes()).hexdigest()}))
+
+
+if __name__ == '__main__':
+    try:
+        build_release()
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

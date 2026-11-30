@@ -1,19 +1,20 @@
 # Windows PowerShell 5.1+. Run this file after extracting the installer ZIP.
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
 param(
-    [string]$ServerAddress = '192.0.2.10',
-    [string]$SshUser = 'operador',
+    [Parameter(Mandatory = $true)][string]$ServerAddress,
+    [Parameter(Mandatory = $true)][string]$SshUser,
     [ValidateRange(1, 65535)][int]$SshPort = 22
 )
 
 $ErrorActionPreference = 'Stop'
 $parsedAddress = $null
 if (-not [System.Net.IPAddress]::TryParse($ServerAddress, [ref]$parsedAddress) -or
-    $parsedAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+    $parsedAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork -or
+    $parsedAddress.ToString() -cne $ServerAddress) {
     throw 'Informe o IPv4 do servidor em -ServerAddress.'
 }
 $ServerAddress = $parsedAddress.ToString()
-if ($SshUser -notmatch '^[a-z_][a-z0-9_-]*$') {
+if ($SshUser -cnotmatch '^[a-z_][a-z0-9_-]*$') {
     throw 'Nome de usuario SSH invalido.'
 }
 foreach ($tool in @('ssh.exe', 'scp.exe', 'Compress-Archive')) {
@@ -31,11 +32,14 @@ $remoteArchive = $remoteHome + '/brasa_instalador_github.zip'
 $remoteFolder = $remoteHome + '/brasa-instalador-github'
 $adoptPath = $remoteHome + '/apps/brasa-mesa-ia'
 $target = $SshUser + '@' + $ServerAddress
+if (-not $PSCmdlet.ShouldProcess("$target (porta $SshPort)", 'Enviar o pacote e executar o instalador')) {
+    return
+}
 
 try {
     New-Item -ItemType Directory -Path $stagedInstaller -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $stagedInstaller 'systemd') -Force | Out-Null
-    foreach ($name in @('manager.py', 'db_tasks.py', 'github_known_hosts', 'install.sh')) {
+    foreach ($name in @('manager.py', 'db_tasks.py', 'install.sh')) {
         $source = Join-Path $sourceFolder $name
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
             throw "Pacote incompleto: $name"
@@ -65,11 +69,11 @@ else
     exec sudo bash installer/install.sh --install-dependencies --public-url https://${ServerAddress}:8443
 fi
 "@
-    Write-Host 'Conectando ao instalador. A autorizacao inicial do GitHub sera feita uma unica vez.'
+    Write-Host 'Conectando ao servidor escolhido para instalar a versao assinada.'
     & ssh.exe -tt -p $SshPort -o 'ForwardAgent=no' -o 'ClearAllForwardings=yes' `
         $target ($remoteCommand.Replace("`r", ''))
     if ($LASTEXITCODE -ne 0) {
-        throw 'A instalacao ainda nao foi concluida. Leia a orientacao do terminal; se faltar a autorizacao do GitHub, cadastre a chave publica indicada e execute este instalador novamente.'
+        throw 'A instalacao ainda nao foi concluida. Leia a orientacao do terminal. Para verificar a chave de publicacao, consulte docs/ATUALIZACOES_ASSINADAS.md.'
     }
     Write-Host 'Etapa do instalador concluida. Confira o status e o acesso HTTPS indicados pelo servidor.'
 } finally {

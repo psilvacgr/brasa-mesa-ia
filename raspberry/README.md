@@ -1,5 +1,7 @@
 # Cliente Raspberry · Brasa Mesa IA
 
+Nos exemplos de pareamento, `192.0.2.10` é reservado para documentação. Substitua-o pelo endereço real da sua instalação.
+
 Este pacote contém somente a interface do totem, um proxy local e a ponte do botão GPIO. O cardápio, os pedidos, os usuários, os chamados e a chave OpenAI ficam no servidor Linux central.
 
 O ZIP não contém `.env`, banco, chave OpenAI, senha administrativa ou credencial de dispositivo. Depois de instalar, o pareamento cria uma credencial exclusiva e revogável, limitada à mesa. Ela fica no arquivo privado `~/.config/brasa-mesa-ia/device.json` (permissão `600`), nunca no JavaScript nem no armazenamento do navegador. O nome de usuário do serviço precisa ser o mesmo que realizou o pareamento.
@@ -49,7 +51,7 @@ No pacote novo do cliente, use o terminal do **usuário da sessão gráfica**, s
 bash install-managed.sh --server https://192.0.2.10:8443
 ```
 
-Se esse usuário ainda não estiver pareado, o instalador solicita o código temporário sem exibi-lo. Um pareamento existente é preservado; o instalador recusa substituir silenciosamente seu servidor. O pacote inclui a interface compilada, mas não contém credencial GitHub, senha administrativa ou chave OpenAI. O Raspberry baixa suas atualizações pelo servidor do restaurante, usando a credencial revogável já criada no pareamento; não faz clone do repositório privado.
+Se esse usuário ainda não estiver pareado, o instalador solicita o código temporário sem exibi-lo. Um pareamento existente é preservado; o instalador recusa substituir silenciosamente seu servidor. O pacote inclui a interface compilada, mas não contém credencial GitHub, senha administrativa ou chave OpenAI. O Raspberry baixa suas atualizações pelo servidor do restaurante, usando a credencial revogável já criada no pareamento; a leitura do GitHub fica a cargo do servidor.
 
 As versões ficam em `~/.local/share/brasa-mesa-ia/releases/`, com um link `current`. O arquivo privado `~/.config/brasa-mesa-ia/device.json` fica fora das versões e não é substituído pelas atualizações. O comando é instalado em `~/.local/bin/brasa-cliente`:
 

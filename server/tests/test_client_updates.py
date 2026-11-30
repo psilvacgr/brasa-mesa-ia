@@ -26,6 +26,9 @@ def client_sources(tmp_path):
     (web / 'index.html').write_text('<!doctype html><div id="root"></div>')
     (web / 'assets' / 'app.js').write_text('console.log("public client");')
     (web / 'assets' / 'app.css').write_text('body{margin:0}')
+    (web / '.vite').mkdir()
+    (web / '.vite/manifest.json').write_text(json.dumps({'index.html': {
+        'file': 'assets/app.js', 'css': ['assets/app.css'], 'isEntry': True}}))
     return client, web
 
 

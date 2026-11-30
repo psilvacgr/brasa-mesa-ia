@@ -1,18 +1,18 @@
 # Segurança operacional
 
-Este projeto deve ser mantido em repositório privado. O servidor é o local das credenciais permanentes; os pacotes distribuídos aos totens são construídos sem configurações preenchidas ou dados operacionais.
+O código e os exemplos são públicos. Mantenha os endereços e usuários de cada instalação, as credenciais e os dados de atendimento somente nos equipamentos administrados pelo operador.
 
 ## Credenciais
 
-- A autorização GitHub do instalador usa uma deploy key somente de leitura, guardada no servidor em `/etc/brasa-mesa-ia/github_deploy_key`. A chave pública pode ser cadastrada no repositório; a privada nunca é enviada ao Raspberry, ao navegador ou aos pacotes.
-- O host SSH do GitHub é verificado por sua chave oficial; o instalador não desativa essa verificação nem aceita mudanças silenciosas de histórico da branch.
+- O gerenciador lê o repositório público por HTTPS. A chave pública de confiança para lançamentos é instalada por um canal independente. Guarde a chave privada de assinatura fora do repositório e dos equipamentos clientes.
+- O gerenciador verifica a assinatura da versão antes da troca. Habilite as atualizações automáticas somente depois de validar a instalação e a identidade do publicador. Consulte [versões assinadas e migração](docs/ATUALIZACOES_ASSINADAS.md).
 - A chave da OpenAI fica no ambiente do servidor Linux.
 - Senhas administrativas são definidas por entrada interativa e armazenadas como hashes.
 - Sessões administrativas usam cookies de prazo limitado; não devem ser salvas em URLs ou no armazenamento JavaScript do navegador.
 - O código temporário de pareamento é gerado pelo administrador e usado uma vez.
 - A credencial final de cada dispositivo é guardada localmente depois do pareamento, com acesso restrito e possibilidade de revogação.
 
-Não inclua `.env` preenchido, arquivos de configuração já pareados, bancos, backups, certificados privados ou logs com dados de clientes em commits, issues ou pacotes de distribuição. O fato de o repositório ser privado não torna adequado armazenar segredos nele.
+Mantenha fora dos commits, issues e pacotes os arquivos de ambiente preenchidos, configurações de dispositivos pareados, bancos, backups, certificados privados e logs de atendimento. Use endereços reservados e usuários fictícios nos exemplos.
 
 ## Rede e autorização
 

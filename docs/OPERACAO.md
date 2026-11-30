@@ -88,11 +88,15 @@ O contêiner usa UID 10001 e precisa conseguir ler o arquivo montado em `/restor
 1. Execute os testes e homologue a nova versão em ambiente separado.
 2. Gere um backup consistente.
 3. Registre o commit e a imagem em uso.
-4. Obtenha o commit aprovado e reconstrua a imagem.
+4. No fluxo gerenciado, aplique a versão pelo procedimento de [atualizações assinadas](ATUALIZACOES_ASSINADAS.md). No fluxo manual, obtenha por canal independente o SHA completo do commit aprovado. Use uma cópia limpa dessa revisão para construir a imagem.
 
 ```bash
-git rev-parse HEAD
-git pull --ff-only
+read -r -p 'SHA completo aprovado para a atualização: ' revisao
+[[ "$revisao" =~ ^[0-9a-f]{40}$ ]] || exit 1
+test -z "$(git status --porcelain)" || exit 1
+git fetch origin || exit 1
+git switch --detach "$revisao" || exit 1
+test "$(git rev-parse HEAD)" = "$revisao" || exit 1
 docker compose build app
 docker compose up -d app
 docker compose ps

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import stat
@@ -21,7 +22,12 @@ PRIVATE_PARTS = {'data', 'backups', 'node_modules', '__pycache__', 'server', 'te
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024
 MAX_FILES = 5000
-SECRET_PATTERN = re.compile(rb'\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{20,}|brasa_(?:device|admin)_[A-Za-z0-9_-]{32,})')
+SOURCE_MANIFEST = Path(__file__).resolve().parents[1] / 'scripts/release-files.txt'
+SECRET_PATTERN = re.compile(
+    rb'\b(?:sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}|brasa_(?:device|admin)_[A-Za-z0-9_-]{32,}'
+    rb'|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})'
+    rb'|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----'
+)
 
 
 def is_public_path(name: str) -> bool:
@@ -36,43 +42,78 @@ def is_public_path(name: str) -> bool:
     return path.suffix.lower() in PUBLIC_EXTENSIONS
 
 
-def _contents(path: Path, limit: int) -> bytes:
-    if path.is_symlink() or not path.is_file():
-        raise ValueError('O pacote aceita somente arquivos regulares: ' + path.name)
-    if path.stat().st_size > limit:
-        raise ValueError('Um arquivo excede o tamanho máximo permitido: ' + path.name)
-    value = path.read_bytes()
+def regular_bytes(root: Path, name: str, limit: int = MAX_UNCOMPRESSED_BYTES) -> bytes:
+    relative = PurePosixPath(name)
+    if (not relative.parts or relative.is_absolute() or name != relative.as_posix()
+            or '..' in relative.parts or '\\' in name or ':' in name):
+        raise ValueError('Nome de arquivo inválido no pacote.')
+    path = root
+    if root.is_symlink():
+        raise ValueError('A pasta de entrada não pode ser um link simbólico.')
+    for part in relative.parts:
+        path = path / part
+        if path.is_symlink():
+            raise ValueError('Link simbólico não permitido no pacote: ' + name)
+    if not path.is_file() or path.stat().st_size > limit:
+        raise ValueError('Arquivo ausente, irregular ou muito grande: ' + name)
+    with path.open('rb') as source:
+        value = source.read(limit + 1)
     if len(value) > limit:
-        raise ValueError('Um arquivo excede o tamanho máximo permitido: ' + path.name)
+        raise ValueError('Arquivo muito grande: ' + name)
     if SECRET_PATTERN.search(value):
-        raise ValueError('Foi detectado um possível segredo; o pacote não foi criado: ' + path.name)
+        raise ValueError('Possível credencial em ' + name + '; valor omitido.')
     return value
 
 
-def build_package(client_source: Path, web_dist: Path, output: Path) -> dict:
-    client_source, web_dist, output = Path(client_source).resolve(), Path(web_dist).resolve(), Path(output)
-    if not (web_dist / 'index.html').is_file():
-        raise ValueError('A interface compilada precisa conter index.html.')
+def web_files(root: Path) -> list[str]:
+    # Vite does not list index.html or publicDir in its chunk manifest.
+    # Never classify arbitrary files already in dist/ as compiler output.
+    manifest = json.loads(regular_bytes(root, '.vite/manifest.json', 1024 * 1024))
+    if not isinstance(manifest, dict) or 'index.html' not in manifest:
+        raise ValueError('Manifesto Vite inválido; recompile a interface.')
+    names = {'index.html'}
+    for source in SOURCE_MANIFEST.read_text(encoding='utf-8').splitlines():
+        if source.startswith('public/'):
+            name = source.removeprefix('public/')
+            if not is_public_path(name):
+                raise ValueError('Caminho público inválido no manifesto de fontes.')
+            if (root / name).exists():
+                names.add(name)
+    for chunk in manifest.values():
+        if not isinstance(chunk, dict) or not isinstance(chunk.get('file'), str):
+            raise ValueError('Entrada inválida no manifesto Vite.')
+        for field in ('css', 'assets'):
+            if not isinstance(chunk.get(field, []), list):
+                raise ValueError('Lista de ativos inválida no manifesto Vite.')
+        for name in [chunk['file'], *chunk.get('css', []), *chunk.get('assets', [])]:
+            if not isinstance(name, str) or not name.startswith('assets/') or not is_public_path(name):
+                raise ValueError('Ativo inesperado no manifesto Vite.')
+            names.add(name)
+    return sorted(names)
+
+
+def client_entries(client_source: Path, web_dist: Path) -> dict[str, bytes]:
     entries = {}
     total_bytes = 0
     for name in CLIENT_FILES:
-        entries[name] = _contents(client_source / name, MAX_UNCOMPRESSED_BYTES - total_bytes)
-        total_bytes += len(entries[name])
-    for path in sorted(web_dist.rglob('*')):
-        if path.is_symlink():
-            raise ValueError('Links simbólicos não são permitidos na interface compilada.')
-        if not path.is_file():
-            continue
-        name = path.relative_to(web_dist).as_posix()
-        if is_public_path(name):
-            entries['web/' + name] = _contents(path, MAX_UNCOMPRESSED_BYTES - total_bytes)
-            total_bytes += len(entries['web/' + name])
-            if len(entries) > MAX_FILES:
-                raise ValueError('O cliente excede o limite de arquivos.')
-    if 'web/index.html' not in entries or len(entries) > MAX_FILES:
-        raise ValueError('A interface compilada não é válida para o cliente.')
-    if sum(len(value) for value in entries.values()) > MAX_UNCOMPRESSED_BYTES:
-        raise ValueError('O cliente excede o limite de arquivos descompactados.')
+        data = regular_bytes(client_source, name, MAX_UNCOMPRESSED_BYTES - total_bytes)
+        if name == 'config.example.json':
+            config = json.loads(data)
+            if not isinstance(config, dict) or set(config) - {'server_url', 'gpio_pin'}:
+                raise ValueError('config.example.json contém campos inesperados.')
+        entries[name] = data
+        total_bytes += len(data)
+    for name in web_files(web_dist):
+        data = regular_bytes(web_dist, name, MAX_UNCOMPRESSED_BYTES - total_bytes)
+        entries['web/' + name] = data
+        total_bytes += len(data)
+        if len(entries) > MAX_FILES:
+            raise ValueError('O cliente excede o limite de arquivos.')
+    return entries
+
+
+def write_archive(output: Path, prefix: str, entries: dict[str, bytes]) -> None:
+    """Create a ZIP from the exact byte snapshots checked before publication."""
     output.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary_name = tempfile.mkstemp(prefix='.client-package-', suffix='.zip', dir=output.parent)
     os.close(fd)
@@ -80,18 +121,26 @@ def build_package(client_source: Path, web_dist: Path, output: Path) -> dict:
     try:
         with zipfile.ZipFile(temporary, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
             for name, data in sorted(entries.items()):
-                info = zipfile.ZipInfo(PACKAGE_ROOT + '/' + name, date_time=(1980, 1, 1, 0, 0, 0))
+                info = zipfile.ZipInfo(prefix + '/' + name, date_time=(1980, 1, 1, 0, 0, 0))
                 info.create_system = 3
                 mode = 0o755 if name.endswith('.sh') else 0o644
                 info.external_attr = (stat.S_IFREG | mode) << 16
                 info.compress_type = zipfile.ZIP_DEFLATED
                 archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        with zipfile.ZipFile(temporary) as completed:
+            if completed.testzip() is not None:
+                raise ValueError('Falha de integridade no arquivo ZIP.')
         if temporary.stat().st_size > MAX_ARCHIVE_BYTES:
             raise ValueError('O pacote compactado excede o limite de 32 MiB.')
         temporary.chmod(0o644)
         os.replace(temporary, output)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def build_package(client_source: Path, web_dist: Path, output: Path) -> dict:
+    entries = client_entries(Path(client_source), Path(web_dist))
+    write_archive(output, PACKAGE_ROOT, entries)
     return {'sha256': hashlib.sha256(output.read_bytes()).hexdigest(), 'size_bytes': output.stat().st_size,
             'filename': 'brasa-mesa-ia-cliente.zip', 'files': len(entries)}
 
