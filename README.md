@@ -1,70 +1,49 @@
-# Brasa · Mesa IA
+# Brasa Mesa IA
 
-Demonstração de atendimento de uma hamburgueria por voz, com a Bia, pedidos na cozinha e chamados para garçons. Esta edição executa em um servidor Linux próprio e atende vários totens Raspberry pelo mesmo sistema.
+Sistema de atendimento de mesa para restaurantes, cafés, pizzarias e outros estabelecimentos. O cliente consulta o cardápio, monta o pedido por toque, texto ou voz e confirma o envio. A cozinha recebe o pedido com quantidades e alterações. O salão acompanha os chamados e o cliente pode consultar o andamento na própria mesa.
 
-O Site já publicado no ChatGPT continua independente e disponível durante a homologação. Este projeto não o desativa e não sincroniza automaticamente com o banco dele.
+Cada estabelecimento hospeda a aplicação em seu servidor Linux e define sua identidade, cardápio, preços e pontos de atendimento. Uma instalação nova começa com o cardápio vazio. O mesmo software atende estabelecimentos diferentes por meio de um [perfil de restaurante](docs/PERFIL_DO_RESTAURANTE.md).
 
-## Componentes
+## Ferramentas do restaurante
 
-| Componente | Função |
+| Área | O que você pode fazer |
 | --- | --- |
-| Interface web | Login administrativo, atendimento, cardápio, cozinha, garçons e pareamento de dispositivos |
-| Servidor Linux | API, banco SQLite, autenticação, credenciais da OpenAI e integração de voz |
-| Cliente Raspberry | Interface local, botão GPIO e comunicação autenticada com o servidor |
-| OpenAI | Conversa e áudio; o modelo não é executado no Raspberry |
+| Cardápio digital | Definir categorias próprias, ingredientes, fotos, preços, promoções e disponibilidade. Oferecer complementos por produto e indicar quais itens permitem retiradas. |
+| Atendimento e pedidos | Escolher por toque ou conversar em português. Mostrar pratos e ingredientes, ajustar quantidades, registrar observações e revisar o pedido antes da confirmação. O cardápio e o pedido manual funcionam sem chave de IA. |
+| Assistente de voz | Conectar a conta OpenAI do estabelecimento para conversar por áudio em tempo real, mostrar o prato durante a explicação e consultar o estado de um pedido. O operador escolhe o nome da assistente. |
+| Cozinha | Acompanhar os pedidos por mesa no quadro de preparo, com ingredientes retirados, complementos e observações. Avançar de recebido para em preparo, pronto e entregue. |
+| Salão | Receber chamados, ver o tempo de espera e priorizar um pedido de ajuda reforçado pelo cliente. Concluir o atendimento no painel. |
+| Totens | Parear um Raspberry Pi com um código temporário, vinculá-lo à mesa e revogar o acesso pelo painel. O quiosque aceita toque, microfone e botão físico opcional. |
+| Operação | Administrar acessos, fazer backup e restaurar o SQLite. O gerenciador verifica versões assinadas e pode atualizar em horário escolhido, respeitando atendimentos em andamento. |
 
-O catálogo inicial tem quatro hambúrgueres, refrigerantes, sucos e águas. A Bia oferece complementos de bebidas, revisa o pedido antes do envio e consulta o andamento registrado no Kanban. Chamados humanos ficam amarelos após 2 minutos, vermelhos após 5 minutos e urgentes quando o cliente solicita novamente antes da conclusão.
+## Primeira instalação
 
-## Instalação
+1. **Prepare o servidor e o acesso HTTPS.** O guia manual usa Docker Compose com um domínio, um proxy existente ou um IPv4 público. O operador informa o endereço e cria sua conta administrativa no próprio servidor. [Instalação Linux](docs/INSTALACAO_LINUX.md) · [HTTPS por IP](docs/ACESSO_POR_IP.md)
+2. **Cadastre seu restaurante.** Prepare seu perfil JSON, valide e importe no servidor. Há um arquivo fictício de cafeteria para experimentar em uma instalação de teste. Ele só é carregado por escolha explícita. [Formato e comandos](docs/PERFIL_DO_RESTAURANTE.md) · [Exemplo de cafeteria](examples/cafeteria.json)
+3. **Abra o painel e faça um pedido de teste.** Se usar um totem, gere um código em **Configurações → Totens do restaurante** e pareie o dispositivo. Confirme que o pedido chega à cozinha com o preparo solicitado. [Raspberry Pi](docs/RASPBERRY.md) · [Roteiro de homologação](docs/HOMOLOGACAO.md)
 
-Para usar o [instalador gerenciado](docs/INSTALADOR_ATUALIZACOES.md), obtenha o instalador e a chave pública de lançamento por um canal de confiança. O operador informa o destino. O servidor baixa por HTTPS e verifica a assinatura da versão. A instalação gerenciada precisa de uma versão assinada disponível.
+O [instalador gerenciado para Linux, com assistente opcional para Windows](docs/INSTALADOR_ATUALIZACOES.md), exige uma versão assinada e a chave pública do publicador obtida por canal de confiança. Enquanto o publicador não disponibilizar essa versão, use a instalação manual de uma revisão conferida. [Verificação de versões e migração](docs/ATUALIZACOES_ASSINADAS.md)
 
-O agendamento de atualizações do servidor é opcional. O Raspberry recebe seu pacote do servidor já pareado e aguarda uma janela sem atendimento. Consulte [versões assinadas e migração](docs/ATUALIZACOES_ASSINADAS.md) antes de atualizar uma instalação anterior.
+## Como o sistema funciona
 
-Para a instalação manual, siga:
+A interface é feita com React e TypeScript. Uma API Python com FastAPI atende os navegadores e os totens e grava os dados em SQLite. O dispositivo recebe uma credencial própria após o pareamento. A chave permanente da OpenAI fica no servidor. Voz requer internet, microfone e acesso ao serviço da OpenAI. O Raspberry usa o servidor do restaurante para consultar o cardápio e enviar pedidos. [Arquitetura e autenticação](docs/ARQUITETURA.md)
 
-1. No servidor, siga [Instalação no Linux](docs/INSTALACAO_LINUX.md).
-2. Crie o administrador pelo terminal do servidor; não existe senha padrão.
-3. Acesse o site por HTTPS e gere um código na área **Configurações → Totens do restaurante**.
-4. No totem, siga [Instalação do Raspberry](docs/RASPBERRY.md) e informe esse código.
-5. Execute a [homologação](docs/HOMOLOGACAO.md) antes de trocar a operação para o novo servidor.
+A aplicação atende em português do Brasil e mostra preços em reais. A implantação descrita usa um banco por estabelecimento. [Configuração do restaurante](docs/PERFIL_DO_RESTAURANTE.md) · [Operação, backup e recuperação](docs/OPERACAO.md) · [Segurança](SECURITY.md)
 
-O acesso pode usar um domínio com HTTPS ou [HTTPS diretamente no IP e porta](docs/ACESSO_POR_IP.md), com certificado público para o IP. Defina a origem exata antes de iniciar o serviço.
+## Desenvolvimento e distribuição
 
-## O que permanece no servidor
-
-A chave da OpenAI, os hashes das senhas, as sessões administrativas e o banco do restaurante permanecem no servidor. O pacote de instalação do Raspberry não contém chave, senha, token de produção, banco ou dados de clientes.
-
-Após o pareamento, cada Raspberry recebe uma credencial própria, limitada ao dispositivo e à mesa cadastrada. Essa credencial é armazenada localmente com permissão restrita e pode ser revogada pelo painel; ela não dá acesso administrativo. Sem uma identidade de dispositivo, não seria possível distinguir um totem autorizado de um navegador qualquer.
-
-## Documentação
-
-- [Arquitetura e autenticação](docs/ARQUITETURA.md)
-- [Instalação Linux, Docker e HTTPS](docs/INSTALACAO_LINUX.md)
-- [Instalador Windows/Linux e atualizações automáticas pelo GitHub](docs/INSTALADOR_ATUALIZACOES.md)
-- [Acesso HTTPS por IP e porta, sem domínio](docs/ACESSO_POR_IP.md)
-- [Raspberry, áudio e botão físico](docs/RASPBERRY.md)
-- [Operação, backup, restauração e atualização](docs/OPERACAO.md)
-- [Roteiro de homologação e convivência com o Site atual](docs/HOMOLOGACAO.md)
-- [Segurança](SECURITY.md)
-- [Validação executada e limites](docs/VALIDACAO.md)
-
-## Desenvolvimento e testes
-
-Requer Node.js 22.13 ou superior e Python 3.12. O servidor usa um único processo de aplicação e um banco SQLite persistente. As versões de dependências instaladas devem seguir os arquivos de lock do projeto.
+Use Node.js 22.13 ou superior e Python 3.12. Na raiz do repositório:
 
 ```bash
 npm ci --include=dev
 npm run build
-python3 -m venv .venv
-.venv/bin/python -m pip install -r server/requirements-dev.txt
-.venv/bin/python -m pytest server/tests raspberry/tests deploy/tests installer/tests -q
 npm run test:web
+python3 -m venv .venv
+.venv/bin/python -m pip install -r server/requirements-dev.txt -r raspberry/requirements.txt
+.venv/bin/python -m pytest server/tests raspberry/tests deploy/tests installer/tests -q
 ```
 
-O arquivo `.env.example` é um modelo vazio. Um `.env` preenchido, bancos, backups, configurações de dispositivos e diretórios de dependências não devem entrar no Git. Os testes usam bancos temporários e respostas simuladas da OpenAI; o teste do microfone e da saída de som é feito no equipamento real.
-
-Para gerar os pacotes sem credenciais de execução:
+Para gerar os pacotes do servidor e do cliente:
 
 ```bash
 npm run build:raspberry
@@ -72,8 +51,6 @@ npm run scan:release
 npm run package:release
 ```
 
-O pacote `brasa_mesa_ia_linux_v2.zip` inclui servidor, fontes, interface compilada e documentação. O pacote `brasa_mesa_ia_raspberry_cliente_v2.zip` contém apenas o cliente e a interface pública; a configuração do dispositivo é criada depois do pareamento.
+Os dois ZIPs ficam em `outputs/`. O pacote do Raspberry contém a interface e o cliente de mesa. O pareamento, as fotos próprias e as configurações do estabelecimento são fornecidos na instalação. Os testes de áudio e GPIO físicos fazem parte da homologação local. [Validação e limites](docs/VALIDACAO.md)
 
-## Licença
-
-O código próprio do Brasa · Mesa IA está disponível sob a [licença MIT](LICENSE). As fotografias têm [créditos e licença próprios](public/images/CREDITS.md). Cada dependência mantém sua licença de origem.
+O código próprio usa a [licença MIT](LICENSE). As [fotografias distribuídas](public/images/CREDITS.md) e as dependências têm licenças próprias.

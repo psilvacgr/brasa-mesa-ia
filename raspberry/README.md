@@ -1,6 +1,6 @@
 # Cliente Raspberry · Brasa Mesa IA
 
-Nos exemplos de pareamento, `192.0.2.10` é reservado para documentação. Substitua-o pelo endereço real da sua instalação.
+Informe a origem HTTPS do restaurante no pareamento. A configuração de exemplo é vazia e o GPIO inicia desativado.
 
 Este pacote contém somente a interface do totem, um proxy local e a ponte do botão GPIO. O cardápio, os pedidos, os usuários, os chamados e a chave OpenAI ficam no servidor Linux central.
 
@@ -48,7 +48,8 @@ O navegador local recebe um evento por pressão e usa o mesmo controle de voz da
 No pacote novo do cliente, use o terminal do **usuário da sessão gráfica**, sem `sudo`. O sistema precisa oferecer Python 3.10+, `venv`, acesso ao serviço `systemd --user` e saída HTTPS para instalar dependências. Raspberry Pi OS de 64 bits é o ambiente previsto.
 
 ```bash
-bash install-managed.sh --server https://192.0.2.10:8443
+read -r -p 'Origem HTTPS do seu restaurante: ' origem
+bash install-managed.sh --server "$origem"
 ```
 
 Se esse usuário ainda não estiver pareado, o instalador solicita o código temporário sem exibi-lo. Um pareamento existente é preservado; o instalador recusa substituir silenciosamente seu servidor. O pacote inclui a interface compilada, mas não contém credencial GitHub, senha administrativa ou chave OpenAI. O Raspberry baixa suas atualizações pelo servidor do restaurante, usando a credencial revogável já criada no pareamento; a leitura do GitHub fica a cargo do servidor.
@@ -60,10 +61,11 @@ As versões ficam em `~/.local/share/brasa-mesa-ia/releases/`, com um link `curr
 ~/.local/bin/brasa-cliente update --check-only
 ~/.local/bin/brasa-cliente update
 ~/.local/bin/brasa-cliente auto-update off
-~/.local/bin/brasa-cliente auto-update on
+read -r -p 'Horário local para atualização (HH:MM): ' horario
+~/.local/bin/brasa-cliente auto-update on --at "$horario"
 ```
 
-O timer verifica atualizações diariamente às **05h00 no fuso America/Cuiaba**, com até cinco minutos de variação. Ele não executa uma atualização atrasada quando o equipamento é ligado em outro horário. Verifique o agendamento e os registros com:
+Numa instalação nova a verificação automática fica desligada. Para ativá-la, forneça um horário local. Na primeira instalação também se pode passar `--auto-update-at HH:MM`. O timer usa o fuso do equipamento, com até cinco minutos de variação. Um agendamento existente pode ser reativado com `auto-update on`. Ele não executa uma atualização atrasada quando o equipamento é ligado em outro horário. Verifique o agendamento e os registros com:
 
 ```bash
 systemctl --user list-timers brasa-mesa-cliente-update.timer
@@ -79,10 +81,10 @@ Enquanto houver atividade recente do atendimento, a atualização é adiada. O n
 Para parear novamente após revogação, use:
 
 ```bash
-~/.local/bin/brasa-cliente pair --server https://192.0.2.10:8443 --replace
+~/.local/bin/brasa-cliente pair --server "$origem" --replace
 ```
 
-O serviço é reiniciado após o novo pareamento. O cadastro do dispositivo continua sendo administrado no servidor.
+O serviço é reiniciado após o novo pareamento. O GPIO escolhido no arquivo privado do equipamento é preservado. O cadastro do dispositivo continua sendo administrado no servidor.
 
 Edite `brasa-mesa-cliente.service.example` para o usuário e caminho reais. Instale o serviço após parear com esse usuário. O início automático do Chromium é uma configuração separada da sessão gráfica; `kiosk.sh` pode ser usado no autostart do desktop.
 
@@ -96,7 +98,7 @@ Se o dispositivo for revogado no servidor, pareie novamente com um novo código:
 
 ## Contrato técnico
 
-- Serviço local somente em `127.0.0.1:8080`; `MESA_LOCAL_PORT` altera a porta local.
+- Serviço local somente em `127.0.0.1:8080`; `MESA_LOCAL_PORT` altera a porta local. Use o mesmo valor no serviço do cliente, no serviço de atualização, na sessão do Chromium e nos comandos manuais.
 - Host e Origin validados; a página não funciona por IP de LAN e não aceita requisições de outras origens.
 - Proxy permite apenas bootstrap, sessões de atendimento, ações, chat, consulta do pedido e emissão de token efêmero de voz. O servidor central valida mesa e sessão em cada requisição.
 - Cabeçalhos do navegador, cookies e credenciais de administração não são encaminhados. O proxy monta o Bearer do dispositivo. Redirecionamentos não são seguidos.

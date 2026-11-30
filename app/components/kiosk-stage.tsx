@@ -2,11 +2,14 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { LoaderCircle, Maximize2, MessageCircle, Mic, MicOff, Minimize2, RotateCcw, ShoppingBag, Sparkles, UtensilsCrossed } from "lucide-react";
+import { tableLabel } from "@/lib/mesa/menu";
 import type { MicrophoneState } from "@/lib/mesa/voice";
 import "./kiosk-stage.css";
 
 export type KioskStageProps = {
   assistantName: string;
+  restaurantName: string;
+  hardwareAvailable: boolean;
   table: string;
   voiceState: string;
   voiceClosing: boolean;
@@ -35,7 +38,7 @@ const stateLabels: Record<string, string> = {
 };
 
 export function KioskStage({
-  assistantName, table, voiceState, voiceClosing, microphoneState, busy, ready, voiceConfigured,
+  assistantName, restaurantName, hardwareAvailable, table, voiceState, voiceClosing, microphoneState, busy, ready, voiceConfigured,
   itemCount, onVoiceToggle, onMenu, onCart, onText, onNewSession,
   warning = false, onContinue, children,
 }: KioskStageProps) {
@@ -46,7 +49,7 @@ export function KioskStage({
   const status = !ready && !voiceActive ? "Preparando sua mesa…" : stateLabels[state] || stateLabels.idle;
   const microphoneLabel = microphoneState === "starting" ? "Ativando microfone…" : microphoneState === "on" ? "Microfone ligado" : "Microfone desligado";
   const microphoneEnabled = microphoneState !== "off";
-  const heading = busy ? "Só um instante." : "Pode falar. Estou por aqui.";
+  const heading = busy ? "Só um instante." : voiceConfigured ? "Pode falar. Estou por aqui." : "Como podemos ajudar?";
 
   useEffect(() => {
     const updateFullscreen = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -73,9 +76,9 @@ export function KioskStage({
   return (
     <section className="kiosk-stage" data-voice-state={state} aria-label={`Atendimento com ${assistantName}`}>
       <header className="kiosk-stage-header">
-        <div className="kiosk-stage-identity"><Sparkles size={18} aria-hidden="true"/><span>{assistantName}<small>Assistente IA</small></span></div>
+        <div className="kiosk-stage-identity"><Sparkles size={18} aria-hidden="true"/><span>{assistantName}<small>{restaurantName}</small></span></div>
         <div className="kiosk-stage-header-actions">
-          <span className="kiosk-stage-table">Mesa <strong>{table}</strong></span>
+          <span className="kiosk-stage-table"><strong>{tableLabel(table)}</strong></span>
           <button type="button" className="kiosk-stage-fullscreen" onClick={toggleFullscreen} aria-label={fullscreen ? "Sair da tela inteira" : "Abrir em tela inteira"} title={fullscreen ? "Sair da tela inteira" : "Tela inteira"}>
             {fullscreen ? <Minimize2 size={18} aria-hidden="true"/> : <Maximize2 size={18} aria-hidden="true"/>}
             <span>{fullscreen ? "Sair da tela inteira" : "Tela inteira"}</span>
@@ -92,7 +95,7 @@ export function KioskStage({
         <div className="kiosk-stage-copy">
           <p className="kiosk-stage-status" role="status"><span aria-hidden="true"/>{voiceActive && voiceState !== "listening" ? `${status} · ` : ""}{microphoneLabel}</p>
           {!voiceActive ? <h1>{heading}</h1> : null}
-          {!voiceActive ? <p className="kiosk-stage-invitation">Toque abaixo para conversar{voiceConfigured ? " ou aperte o botão do totem." : " por texto."}</p> : null}
+          {!voiceActive ? <p className="kiosk-stage-invitation">{!voiceConfigured ? "Toque abaixo para conversar por texto." : hardwareAvailable ? "Toque abaixo ou use o botão do totem." : "Toque abaixo para ligar o microfone."}</p> : null}
         </div>
         <button
           type="button"

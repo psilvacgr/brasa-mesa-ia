@@ -19,7 +19,7 @@ def app(tmp_path, monkeypatch):
     web = tmp_path / 'dist'
     web.mkdir()
     (web / 'index.html').write_text('<h1>Brasa</h1>')
-    value = create_app(tmp_path / 'data' / 'mesa.sqlite3', web_path=web,
+    value = create_app(tmp_path / 'data' / 'mesa.sqlite3', Path(core.__file__).with_name('catalog.json'), web_path=web,
                        public_base_url='http://testserver', development=True)
     value.state.auth.create_admin('admin', PASSWORD)
     return value

@@ -93,15 +93,18 @@ def web_files(root: Path) -> list[str]:
     return sorted(names)
 
 
+def check_device_template(data: bytes) -> None:
+    if json.loads(data) != {'server_url': '', 'gpio_pin': None}:
+        raise ValueError('O modelo do totem deve ter origem vazia e GPIO desativado.')
+
+
 def client_entries(client_source: Path, web_dist: Path) -> dict[str, bytes]:
     entries = {}
     total_bytes = 0
     for name in CLIENT_FILES:
         data = regular_bytes(client_source, name, MAX_UNCOMPRESSED_BYTES - total_bytes)
         if name == 'config.example.json':
-            config = json.loads(data)
-            if not isinstance(config, dict) or set(config) - {'server_url', 'gpio_pin'}:
-                raise ValueError('config.example.json contém campos inesperados.')
+            check_device_template(data)
         entries[name] = data
         total_bytes += len(data)
     for name in web_files(web_dist):

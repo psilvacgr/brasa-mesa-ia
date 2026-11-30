@@ -1,5 +1,10 @@
 {
-    email {$ACME_EMAIL}
+    auto_https disable_redirects
+    {$BRASA_ACME_CONTACT}
+}
+
+http://{$BRASA_DOMAIN}:80 {
+    redir {$PUBLIC_BASE_URL}{uri} 308
 }
 
 {$BRASA_DOMAIN} {

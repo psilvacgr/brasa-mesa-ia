@@ -13,6 +13,7 @@ Uso: sudo bash installer/install.sh [opções]
 
   --adopt CAMINHO             Importa a instalação existente; pasta ausente inicia uma nova.
   --public-url ORIGEM         Origem HTTPS desta instalação, obrigatória.
+  --restaurant-profile JSON  Importa o perfil indicado somente na configuração inicial.
   --install-dependencies     Instala dependências ausentes; Docker existente é mantido.
   -h, --help                 Mostra esta ajuda.
 
@@ -31,6 +32,7 @@ source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source_root="$(dirname -- "$source_dir")"
 adopt_path=''
 public_url=''
+restaurant_profile=''
 install_dependencies=false
 
 while (($#)); do
@@ -43,6 +45,11 @@ while (($#)); do
         --public-url)
             (($# >= 2)) && [[ -n "$2" ]] || fail '--public-url exige uma origem HTTPS.'
             public_url="$2"
+            shift 2
+            ;;
+        --restaurant-profile)
+            (($# >= 2)) && [[ -n "$2" ]] || fail '--restaurant-profile exige um arquivo JSON local.'
+            restaurant_profile="$2"
             shift 2
             ;;
         --install-dependencies)
@@ -58,8 +65,9 @@ while (($#)); do
 done
 
 [[ -n "$public_url" ]] || fail 'Informe a origem HTTPS deste servidor com --public-url.'
-[[ "$public_url" =~ ^https://([0-9]{1,3}\.){3}[0-9]{1,3}:8443/?$ ]] || \
-    fail 'Use --public-url com HTTPS, o IPv4 público deste servidor e a porta 8443.'
+if [[ -n "$restaurant_profile" ]]; then
+    [[ -f "$restaurant_profile" && ! -L "$restaurant_profile" ]] || fail 'Informe um perfil JSON regular, sem link simbólico.'
+fi
 [[ "$(id -u)" == 0 ]] || fail 'Execute este instalador com sudo ou em um terminal root.'
 [[ -f /etc/os-release ]] || fail 'Não foi possível identificar a distribuição Linux.'
 
@@ -81,6 +89,9 @@ done < /etc/os-release
 (( BASH_REMATCH[1] >= 22 )) || fail 'É necessário Ubuntu 22.04 ou mais recente.'
 [[ "$os_codename" =~ ^[a-z]+$ ]] || fail 'Codinome do Ubuntu não reconhecido.'
 
+if [[ -x /usr/bin/python3 ]]; then
+    /usr/bin/python3 -IB "$source_dir/manager.py" check-origin "$public_url" || fail 'Origem HTTPS inválida.'
+fi
 adopt_path="${adopt_path:-$source_root}"
 if [[ -e "$adopt_path" || -L "$adopt_path" ]] && [[ ! -d "$adopt_path" ]]; then
     fail 'O caminho indicado em --adopt existe, mas não é um diretório.'
@@ -152,6 +163,7 @@ fi
 
 /usr/bin/python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' || \
     fail 'É necessário Python 3.10 ou mais recente.'
+/usr/bin/python3 -IB "$source_dir/manager.py" check-origin "$public_url" || fail 'Origem HTTPS inválida.'
 adopt_path="$(/usr/bin/python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=False))' "$adopt_path")"
 docker --host unix:///var/run/docker.sock compose version >/dev/null 2>&1 || \
     fail 'Docker Compose não está disponível. O Docker existente não foi substituído; ajuste o plugin Compose manualmente.'
@@ -191,7 +203,11 @@ done
 install_file "$source_dir/install.sh" /opt/brasa-mesa-ia/installer/install.sh 0644
 for filename in brasa-mesa-update.service brasa-mesa-update.timer; do
     install_file "$source_dir/systemd/$filename" "/opt/brasa-mesa-ia/installer/systemd/$filename" 0644
-    install_file "$source_dir/systemd/$filename" "/etc/systemd/system/$filename" 0644
+    [[ ! -L "/etc/systemd/system/$filename" ]] || fail 'A unidade systemd instalada não pode ser um link simbólico.'
+    # Keep a previously configured maintenance window during reinstalls.
+    if [[ "$filename" != brasa-mesa-update.timer || ! -f "/etc/systemd/system/$filename" ]]; then
+        install_file "$source_dir/systemd/$filename" "/etc/systemd/system/$filename" 0644
+    fi
 done
 
 [[ ! -L /usr/local/bin/brasa ]] || fail '/usr/local/bin/brasa não pode ser um link simbólico.'
@@ -210,4 +226,8 @@ flock -u 9
 exec 9>&-
 
 printf 'Gerenciador instalado. Iniciando a configuração do Brasa.\n'
-exec /usr/local/bin/brasa install --adopt "$adopt_path" --public-url "$public_url"
+install_args=(install --adopt "$adopt_path" --public-url "$public_url")
+if [[ -n "$restaurant_profile" ]]; then
+    install_args+=(--restaurant-profile "$restaurant_profile")
+fi
+exec /usr/local/bin/brasa "${install_args[@]}"

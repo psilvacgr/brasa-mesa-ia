@@ -46,7 +46,7 @@ def sample_release(tmp_path, monkeypatch):
     (tmp_path / 'scripts/release-files.txt').write_text('scripts/release-files.txt\nserver/example.py\n')
     for name in CLIENT_FILES:
         (tmp_path / 'raspberry' / name).write_text('public')
-    (tmp_path / 'raspberry/config.example.json').write_text('{"server_url":"https://example.com"}')
+    (tmp_path / 'raspberry/config.example.json').write_text('{"server_url":"","gpio_pin":null}')
     (tmp_path / 'dist/LICENSE.txt').write_bytes((ROOT / 'LICENSE').read_bytes())
     (tmp_path / 'dist/TAILWIND-LICENSE.txt').write_text('Example stylesheet license')
     (tmp_path / 'dist/THIRD-PARTY-NOTICES.md').write_text('Example dependency license')

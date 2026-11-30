@@ -159,7 +159,9 @@ class PathsCase(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='brasa-manager-test-')
         self.base = Path(self.temporary.name)
-        self.paths = manager.Paths(root=self.base / 'opt', config=self.base / 'etc', lock=self.base / 'operation.lock')
+        self.paths = manager.Paths(root=self.base / 'opt', config=self.base / 'etc', lock=self.base / 'operation.lock',
+                                   units=self.base / 'units')
+        self.paths.units.mkdir()
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -171,9 +173,11 @@ class PrimitiveTests(PathsCase):
                          ('https://1.1.1.1:8443', '1.1.1.1'))
 
     def test_public_origin_rejects_unusable_or_credential_bearing_origins(self):
-        rejected = ['http://1.1.1.1:8443', 'https://1.1.1.1', 'https://1.1.1.1:443',
+        rejected = ['http://1.1.1.1:8443', 'https://127.1', 'https://example.com:80',
                     'https://127.0.0.1:8443', 'https://192.168.1.20:8443', 'https://100.64.0.1:8443',
-                    'https://example.com:8443', 'https://[2606:4700::1111]:8443',
+                    'https://-example.com', 'https://host.example:65536', 'https://[2606:4700::1111]:8443',
+                    'https://host.example:0', 'https://host.example?x', 'https://host..example',
+                    'https://example.com\n', 'https://host.example:443/path',
                     'https://u:p@1.1.1.1:8443', 'https://1.1.1.1:8443/path',
                     'https://1.1.1.1:8443?key=value', 'https://1.1.1.1:8443#x',
                     ' https://1.1.1.1:8443', 'https://1.1.1.1:8443 ']
@@ -181,6 +185,17 @@ class PrimitiveTests(PathsCase):
             with self.subTest(value=value):
                 with self.assertRaises(manager.Failure):
                     manager.public_origin(value)
+
+    def test_operator_origins_select_dns_or_ip_and_derive_the_public_port(self):
+        for supplied, canonical, host, port, field in (
+                ('https://Table.Service.Example:9543/', 'https://table.service.example:9543',
+                 'table.service.example', '9543', 'BRASA_DOMAIN'),
+                ('https://menu.example:443', 'https://menu.example', 'menu.example', '443', 'BRASA_DOMAIN'),
+                ('https://1.1.1.1', 'https://1.1.1.1', '1.1.1.1', '443', 'BRASA_IP')):
+            with self.subTest(supplied=supplied):
+                config = manager.proxy_settings(supplied)
+                self.assertEqual((config['PUBLIC_BASE_URL'], config[field], config['BRASA_HTTPS_PORT']),
+                                 (canonical, host, port))
 
     def test_env_patch_preserves_secret_and_literal_shell_text_without_evaluation(self):
         marker = self.base / 'MUST_NOT_EXIST'
@@ -394,6 +409,59 @@ class EnvironmentImportTests(PathsCase):
         self.assertEqual(manager.env_value(configured, 'OPENAI_API_KEY'), '')
         self.assertFalse(self.source.exists())
         self.assert_preserved_private_backup(original)
+
+    def test_domain_generation_preserves_contact_selects_correct_proxy_and_uses_configured_port(self):
+        self.source.mkdir()
+        (self.source / '.env').write_text('ACME_EMAIL=owner@example.invalid\n')
+        origin = 'https://mesa.example:9543'
+        with mock.patch.object(manager.sys.stdin, 'isatty', return_value=False):
+            self.instance.import_environment(self.source, origin, fallback=self.release)
+        cfg = self.paths.env.read_text()
+        self.assertEqual(manager.validate_environment(cfg), origin)
+        (self.release / 'deploy').mkdir()
+        for name in manager.DOMAIN_FILES:
+            (self.release / name).write_text('fixture')
+        slot = self.instance.make_generation(self.release, 'brasa-mesa-ia:' + NEW, NEW,
+                                             {'volume': 'test', 'network': 'test', 'proxy_ip': '172.30.0.2'})
+        gen = Path(slot['generation'])
+        self.assertEqual(manager.proxy_service(gen), 'caddy')
+        self.assertFalse((gen / 'compose.ip.yaml').exists())
+        self.assertEqual(manager.env_value((gen / '.env').read_text(), 'BRASA_HTTPS_PORT'), '9543')
+        self.assertEqual(json.loads((gen / 'compose.installer.json').read_text())
+                         ['services']['caddy']['networks']['default']['ipv4_address'], '172.30.0.2')
+
+    def test_first_admin_uses_operators_account_and_adoption_skips_account_setup(self):
+        with (mock.patch.object(self.instance, 'database_info') as info,
+              mock.patch.object(manager.sys.stdin, 'isatty', return_value=True),
+              mock.patch('builtins.input', return_value='turno.almoco') as prompt,
+              mock.patch.object(self.instance, 'image_task') as task, contextlib.redirect_stdout(io.StringIO())):
+            info.return_value = {'admins': 0}
+            self.instance.ensure_admin('image', {})
+            self.assertIn('--username=turno.almoco', task.call_args.args[2])
+            self.assertTrue(task.call_args.kwargs['interactive'])
+            info.return_value = {'admins': 1}
+            self.instance.ensure_admin('image', {})
+            self.assertEqual((prompt.call_count, task.call_count), (1, 1))
+
+    def test_profile_is_transmitted_over_stdin_and_only_explicitly(self):
+        state = {'volume': 'test'}
+        contents = '{"settings":{"restaurant_name":"Exemplo de teste"}}'
+        with mock.patch.object(self.instance, 'docker') as run:
+            run.return_value.returncode = 0
+            self.instance.profile_task('image', state, 'import', contents)
+            command = run.call_args
+            self.assertIn('-i', command.args)
+            self.assertIn('--file', command.args)
+            self.assertNotIn(contents, command.args)
+            self.assertEqual(command.kwargs['input'], contents)
+            self.assertIn('none', command.args)
+        source = self.base / 'profile.json'
+        source.write_text(contents)
+        self.assertEqual(manager.read_restaurant_profile(source), contents)
+        link = self.base / 'other.json'
+        link.symlink_to(source)
+        with self.assertRaises(manager.Failure):
+            manager.read_restaurant_profile(link)
 
     def test_adoption_refuses_to_replace_an_existing_origin(self):
         self.source.mkdir()
@@ -715,7 +783,7 @@ class NetworkManager(manager.Manager):
     def __init__(self, paths):
         super().__init__(paths)
         self.prepare()
-        manager.private_write(self.paths.env, 'OPENAI_API_KEY=NETWORK_SECRET_SENTINEL\nFORWARDED_ALLOW_IPS=127.0.0.1,::1\n')
+        manager.private_write(self.paths.env, 'PUBLIC_BASE_URL=' + TEST_URL + '\nOPENAI_API_KEY=NETWORK_SECRET_SENTINEL\nFORWARDED_ALLOW_IPS=127.0.0.1,::1\n')
         self.networks = {'brasa-mesa-ia_default': {'Name': 'brasa-mesa-ia_default', 'Id': 'e' * 64,
                                                    'Driver': 'bridge', 'Containers': {'old-app': {}},
                                                    'IPAM': {'Config': [{'Subnet': '172.29.80.0/24', 'Gateway': '172.29.80.1'}]}}}

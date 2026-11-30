@@ -6,6 +6,7 @@
 !app/components/kiosk-layout.css
 !app/components/kiosk-stage.css
 !app/components/kiosk-stage.tsx
+!app/components/product-image.tsx
 !app/components/product-presentation-kiosk.css
 !app/components/product-presentation.tsx
 !app/globals.css
@@ -19,6 +20,7 @@
 !lib/mesa/catalog.json
 !lib/mesa/drink-options.json
 !lib/mesa/drink-options.ts
+!lib/mesa/menu.ts
 !lib/mesa/order-status.ts
 !lib/mesa/personality.json
 !lib/mesa/presentation.ts
@@ -57,7 +59,9 @@
 !server/core.py
 !server/deployment.py
 !server/manage.py
+!server/menu_images.py
 !server/requirements.txt
+!server/restaurant.py
 !tsconfig.json
 !vite.config.ts
 !web/index.html

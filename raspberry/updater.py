@@ -333,12 +333,19 @@ def set_current(base: Path, release: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def local_health_url() -> str:
+    port = os.getenv('MESA_LOCAL_PORT', '8080')
+    if not re.fullmatch(r'[0-9]{1,5}', port) or not 1024 <= int(port) <= 65535:
+        raise UpdateError('MESA_LOCAL_PORT precisa estar entre 1024 e 65535.')
+    return f'http://127.0.0.1:{int(port)}/healthz'
+
+
 def wait_healthy(version: str, timeout: float = 45, opener=None) -> bool:
     opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            request = urllib.request.Request('http://127.0.0.1:8080/healthz')
+            request = urllib.request.Request(local_health_url())
             with opener.open(request, timeout=2) as response:
                 data = response.read(2048)
                 payload = json.loads(data)
@@ -354,7 +361,7 @@ def quiet_client(opener=None) -> bool:
     """Fail closed when a kiosk is active or its activity signal is unavailable."""
     opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     try:
-        with opener.open('http://127.0.0.1:8080/healthz', timeout=2) as response:
+        with opener.open(local_health_url(), timeout=2) as response:
             payload = json.loads(response.read(2048))
             age = payload.get('last_activity_age_seconds')
             return response.status == 200 and payload.get('status') == 'ok' and (
@@ -391,6 +398,54 @@ def unit_quote(value: Path | str) -> str:
     if any(ord(c) < 32 for c in text):
         raise UpdateError('Caminho de instalação inválido.')
     return '"' + text.replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"'
+
+
+def update_time(value: str) -> str:
+    if not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', value):
+        raise UpdateError('Escolha o horário local no formato HH:MM, entre 00:00 e 23:59.')
+    return value
+
+
+def set_auto_update(enabled: bool, at: str | None = None, units: Path | None = None) -> None:
+    directory = units or Path.home() / '.config/systemd/user'
+    path = directory / TIMER
+    if path.is_symlink():
+        raise UpdateError('O arquivo de agendamento não pode ser um link simbólico.')
+    if at is not None:
+        if not enabled:
+            raise UpdateError('Use --at apenas para habilitar ou alterar o horário.')
+        update_time(at)
+        directory.mkdir(parents=True, exist_ok=True)
+        unit = f'''[Unit]
+Description=Verificar atualizacao do cliente Brasa diariamente
+
+[Timer]
+OnCalendar=*-*-* {at}:00
+Persistent=false
+RandomizedDelaySec=300
+Unit={UPDATE_SERVICE}
+
+[Install]
+WantedBy=timers.target
+'''
+        with tempfile.NamedTemporaryFile('w', dir=directory, delete=False, encoding='utf-8') as output:
+            temporary = Path(output.name)
+            try:
+                output.write(unit)
+                output.flush()
+                os.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)
+        run(['systemctl', '--user', 'daemon-reload'])
+    if not path.is_file():
+        if enabled:
+            raise UpdateError('Informe o horário local na primeira ativação: auto-update on --at HH:MM.')
+        return
+    if enabled:
+        run(['systemctl', '--user', 'enable', TIMER])
+        run(['systemctl', '--user', 'restart', TIMER])
+    else:
+        run(['systemctl', '--user', 'disable', '--now', TIMER])
 
 
 def install_units(base: Path, config: Path, directory: Path | None = None, bin_directory: Path | None = None) -> None:
@@ -430,18 +485,6 @@ ExecStart={python} {updater} --base {root} --config {cfg} update
 NoNewPrivileges=true
 PrivateTmp=true
 UMask=0077
-''',
-        TIMER: f'''[Unit]
-Description=Verificar atualizacao do cliente Brasa diariamente
-
-[Timer]
-OnCalendar=*-*-* 05:00:00 America/Cuiaba
-Persistent=false
-RandomizedDelaySec=300
-Unit={UPDATE_SERVICE}
-
-[Install]
-WantedBy=timers.target
 ''',
     }
     for name, value in values.items():
@@ -534,7 +577,9 @@ def update(base: Path, config_path: Path, *, downloader=None, activate_release=N
         return True
 
 
-def install(base: Path, config_path: Path, source: Path, server: str | None, auto: bool = True) -> None:
+def install(base: Path, config_path: Path, source: Path, server: str | None, auto_update_at: str | None = None) -> None:
+    if auto_update_at is not None:
+        update_time(auto_update_at)
     with locked(base):
         previous = current_release(base)
         if previous is not None:
@@ -563,9 +608,9 @@ def install(base: Path, config_path: Path, source: Path, server: str | None, aut
             run(['systemctl', '--user', 'disable', SERVICE])
             raise
         run(['systemctl', '--user', 'enable', SERVICE])
-        if auto:
-            run(['systemctl', '--user', 'enable', '--now', TIMER])
-        print('Cliente gerenciado instalado. Abra http://localhost:8080/?kiosk=1 no Chromium.')
+        if auto_update_at is not None:
+            set_auto_update(True, auto_update_at)
+        print('Cliente gerenciado instalado. Use kiosk.sh para abrir o Chromium neste equipamento.')
         if not config_path.exists():
             print('Conclua o pareamento com brasa-cliente pair --server https://IP:PORTA.')
 
@@ -578,7 +623,9 @@ def main(argv=None):
     install_parser = commands.add_parser('install')
     install_parser.add_argument('--source', type=Path, default=Path(__file__).resolve().parent)
     install_parser.add_argument('--server')
-    install_parser.add_argument('--no-auto-update', action='store_true')
+    schedule = install_parser.add_mutually_exclusive_group()
+    schedule.add_argument('--auto-update-at', metavar='HH:MM', help='Ativar verificação diária nesse horário local.')
+    schedule.add_argument('--no-auto-update', action='store_true', help=argparse.SUPPRESS)
     update_parser = commands.add_parser('update')
     update_parser.add_argument('--check-only', action='store_true')
     update_parser.add_argument('--allow-busy', action='store_true', help='Interromper atendimento somente por decisão explícita do operador.')
@@ -588,13 +635,14 @@ def main(argv=None):
     pair_parser.add_argument('--replace', action='store_true')
     auto_parser = commands.add_parser('auto-update')
     auto_parser.add_argument('state', choices=('on', 'off'))
+    auto_parser.add_argument('--at', metavar='HH:MM')
     args = parser.parse_args(argv)
     try:
         if os.geteuid() == 0:
             raise UpdateError('Execute como o usuário da sessão gráfica do Raspberry, sem sudo.')
         base, config = args.base.absolute(), args.config.absolute()
         if args.command == 'install':
-            install(base, config, args.source, args.server, not args.no_auto_update)
+            install(base, config, args.source, args.server, args.auto_update_at)
         elif args.command == 'update':
             update(base, config, check_only=args.check_only, allow_busy=args.allow_busy)
         elif args.command == 'status':
@@ -602,7 +650,7 @@ def main(argv=None):
             print(json.dumps({'installed': active is not None, 'release': receipt(active) if active else None,
                               'paired': config.is_file()}, ensure_ascii=False))
         elif args.command == 'auto-update':
-            run(['systemctl', '--user', 'enable' if args.state == 'on' else 'disable', '--now', TIMER])
+            set_auto_update(args.state == 'on', args.at)
         else:
             active = current_release(base)
             if active is None:

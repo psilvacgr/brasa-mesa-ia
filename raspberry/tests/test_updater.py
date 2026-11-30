@@ -326,8 +326,7 @@ def test_managed_units_are_per_user_with_no_catch_up_or_secrets(tmp_path):
     updater.install_units(base, config, units, bins)
     service = (units / updater.SERVICE).read_text()
     assert '--config' in service and service.index('--config') < service.index(' serve')
-    timer = (units / updater.TIMER).read_text()
-    assert '05:00:00 America/Cuiaba' in timer and 'Persistent=false' in timer
+    assert not (units / updater.TIMER).exists()
     assert TOKEN not in ''.join(path.read_text() for path in units.iterdir())
     assert (bins / 'brasa-cliente').stat().st_mode & 0o777 == 0o700
     with pytest.raises(updater.UpdateError):
@@ -355,3 +354,29 @@ def test_health_and_activity_signal_are_loopback_only_and_ignore_bootstrap(tmp_p
         age = client.get('/healthz').json()['last_activity_age_seconds']
         assert 0 <= age < 5
         assert client.get('/healthz', headers={'Host': '203.0.113.7:8080'}).status_code == 403
+
+
+def test_operator_controls_schedule_and_keeps_it_after_disable(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(updater, 'run', calls.append)
+    with pytest.raises(updater.UpdateError, match='primeira ativação'):
+        updater.set_auto_update(True, units=tmp_path)
+    with pytest.raises(updater.UpdateError):
+        updater.set_auto_update(True, '25:00', tmp_path)
+    assert calls == []
+    updater.set_auto_update(True, '23:15', tmp_path)
+    timer = tmp_path / updater.TIMER
+    before = timer.read_bytes()
+    assert b'OnCalendar=*-*-* 23:15:00\n' in before and b'Persistent=false' in before
+    updater.set_auto_update(False, units=tmp_path)
+    updater.set_auto_update(True, units=tmp_path)
+    assert timer.read_bytes() == before
+    assert ['systemctl', '--user', 'disable', '--now', updater.TIMER] in calls
+
+
+def test_health_check_uses_configured_loopback_port(monkeypatch):
+    monkeypatch.setenv('MESA_LOCAL_PORT', '9091')
+    assert updater.local_health_url() == 'http://127.0.0.1:9091/healthz'
+    monkeypatch.setenv('MESA_LOCAL_PORT', 'invalid')
+    with pytest.raises(updater.UpdateError):
+        updater.local_health_url()

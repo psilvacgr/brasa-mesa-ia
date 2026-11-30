@@ -1,6 +1,6 @@
 # Cliente Raspberry
 
-Para instalar o cliente com serviço e atualizações automáticas, use `bash install-managed.sh` como o usuário da sessão gráfica, conforme [instalador e atualizações](INSTALADOR_ATUALIZACOES.md#5-instalar-e-operar-o-raspberry). O procedimento abaixo continua disponível para executar o cliente manualmente. Use somente um modo de serviço por equipamento, evitando dois processos na porta 8080.
+Para instalar o cliente com serviço e atualizações automáticas, use `bash install-managed.sh` como o usuário da sessão gráfica, conforme [instalador e atualizações](INSTALADOR_ATUALIZACOES.md#4-instalar-e-operar-o-raspberry). O procedimento abaixo continua disponível para executar o cliente manualmente. Use somente um modo de serviço por equipamento, evitando dois processos na porta 8080.
 
 O pacote do Raspberry é um cliente do servidor central. Ele contém a interface, um serviço local de comunicação e a integração do botão. Não contém a API central, a chave da OpenAI, senha administrativa, token de produção, banco do restaurante ou dados de clientes.
 
@@ -23,7 +23,8 @@ O instalador prepara o ambiente Python. Nenhuma chave da OpenAI deve ser configu
 3. No Raspberry, execute:
 
 ```bash
-.venv/bin/python client.py pair --server https://brasa.example.org
+read -r -p 'Origem HTTPS do restaurante: ' origem
+.venv/bin/python client.py pair --server "$origem"
 ```
 
 Informe o código quando o terminal solicitar. O código é temporário e de uso único. O cliente valida o certificado HTTPS e recebe uma credencial limitada àquele dispositivo e à mesa cadastrada.
@@ -48,7 +49,7 @@ O serviço local deve continuar limitado ao loopback. Não é necessário expor 
 
 ## Botão físico
 
-O botão usa uma entrada GPIO e GND, com filtro de repique e um evento por pressão. A tela fotografada já utiliza o cabeçalho GPIO: confirme um pino livre antes de configurar a entrada. Não há pino habilitado por padrão. Não conecte 5 V à entrada.
+O botão usa uma entrada GPIO e GND, com filtro de repique e um evento por pressão. Consulte a pinagem da tela instalada e confirme um pino livre antes de configurar a entrada. Não há pino habilitado por padrão. Não conecte 5 V à entrada.
 
 A pinagem escolhida e as permissões do usuário precisam ser conferidas no equipamento. O arquivo `raspberry/brasa-mesa-cliente.service.example` é um exemplo para execução automática; adapte o usuário e o caminho da instalação. O Chromium deve ser iniciado na sessão gráfica do usuário, depois do serviço local. A porta pode ser ajustada por `MESA_LOCAL_PORT`; mantenha a configuração do navegador e do serviço compatíveis.
 
@@ -58,7 +59,7 @@ A pinagem escolhida e as permissões do usuário precisam ser conferidas no equi
 - O microfone escolhido realmente captura a voz do cliente e o áudio sai pela saída esperada.
 - Uma pressão no botão inicia ou encerra a conversa sem disparos duplicados.
 - Ao concluir um pedido, a despedida termina antes de fechar a conexão de voz.
-- Ao voltar, a Bia consulta o status registrado pela cozinha.
+- Ao voltar, a assistente consulta o status registrado pela cozinha.
 - Se a conexão cair, o cliente mostra o erro e permite tentar novamente; não deve afirmar que um pedido foi enviado sem confirmação do servidor.
 
 Para detalhes específicos do instalador, consulte também o README incluído na pasta `raspberry`.

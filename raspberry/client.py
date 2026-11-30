@@ -25,11 +25,12 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 ROOT = Path(__file__).resolve().parent
 BODY_LIMIT = 32768
-PROMPT_URL = 'http://localhost:8080'
+MAX_PHOTO_BYTES = 4 * 1024 * 1024
+PHOTO_TYPES = {'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png', 'webp': 'image/webp'}
 SID = r'[a-fA-F0-9]{32}'
 SECRET_FIELDS = {'device_token', 'api_key', 'openai_api_key', 'password', 'password_hash', 'authorization', 'admin_token', 'session_token'}
 
@@ -124,6 +125,14 @@ async def pair_device(origin: str, code: str, path: Path, *, development_local_h
     if not isinstance(code, str) or not re.fullmatch(r'[A-Za-z0-9-]{6,40}', code.strip()):
         raise ClientError('Informe o código temporário exibido pelo administrador.')
     try:
+        previous = load_config(path)
+    except ClientError as error:
+        if error.code == 'DEVICE_CONFIG_UNSAFE':
+            raise
+        # An explicit re-pair can also recover an invalid local pairing.
+        previous = None
+    gpio_pin = previous.get('gpio_pin') if previous else None
+    try:
         async with httpx.AsyncClient(transport=transport, timeout=20, follow_redirects=False, trust_env=False) as client:
             response = await client.post(origin + '/api/devices/pair', json={'code': code.strip()}, headers={'Accept': 'application/json'})
     except httpx.HTTPError:
@@ -133,7 +142,7 @@ async def pair_device(origin: str, code: str, path: Path, *, development_local_h
     try:
         result = response.json()
         data = validate_config({'server_url': origin, 'device_id': result['device_id'], 'device_token': result['device_token'],
-                                'table': result['table'], 'gpio_pin': None, 'development_local_http': development_local_http,
+                                'table': result['table'], 'gpio_pin': gpio_pin, 'development_local_http': development_local_http,
                                 'paired_at': datetime.now(timezone.utc).isoformat()})
     except (ValueError, KeyError, TypeError, ClientError):
         raise ClientError('O servidor retornou um pareamento inválido.', 'INVALID_PAIRING_RESPONSE', 502)
@@ -448,6 +457,32 @@ def create_app(config_path: Optional[Path] = None, web_path: Optional[Path] = No
             pass
         finally:
             await bridge.detach(websocket)
+
+    @app.get('/menu-images/{name}')
+    async def menu_photo(name: str):
+        if config_error:
+            raise config_error
+        if config is None:
+            raise ClientError('Pareie o totem para ver o cardápio.', 'DEVICE_NOT_PAIRED', 401)
+        match = re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,99}\.(jpg|jpeg|png|webp)', name)
+        if not match:
+            return Response(status_code=404)
+        mime = PHOTO_TYPES[match[1]]
+        headers = {'Authorization': 'Bearer ' + config['device_token'], 'Accept': mime, 'Accept-Encoding': 'identity'}
+        try:
+            async with app.state.upstream.stream('GET', config['server_url'] + '/menu-images/' + name, headers=headers) as source:
+                if source.status_code != 200:
+                    return Response(status_code=source.status_code if source.status_code in (401, 403, 404) else 502)
+                if source.headers.get('content-type') != mime or source.headers.get('content-encoding', 'identity') != 'identity':
+                    return Response(status_code=502)
+                image = bytearray()
+                async for chunk in source.aiter_bytes(chunk_size=65536):
+                    if len(image) + len(chunk) > MAX_PHOTO_BYTES:
+                        return Response(status_code=502)
+                    image.extend(chunk)
+        except httpx.HTTPError:
+            return Response(status_code=502)
+        return Response(bytes(image), media_type=mime, headers={'Cache-Control': 'private, no-store'})
 
     @app.get('/{asset_path:path}')
     async def static(asset_path: str):

@@ -1,6 +1,16 @@
 # Validação da edição Linux
 
-## Revisão para publicação pública
+## Configuração por restaurante
+
+No teste de 30 de novembro de 2026, passaram **440 testes Python e 78 testes JavaScript**. O TypeScript compilou, o Vite gerou a interface, a verificação dos arquivos de distribuição passou e os ZIPs de Linux e Raspberry passaram na checagem de integridade.
+
+- Uma imagem construída com o Dockerfile do projeto foi iniciada sem rede externa, com volume de dados temporário e sem chave OpenAI. O banco começou sem cardápio nem identidade. O exemplo de cafeteria foi importado pela entrada padrão e um dispositivo pareado no ponto `B1` recebeu a identidade e os dois produtos corretos.
+- Também foi reaberto um banco criado com a revisão pública anterior. Nome, cardápio e pedido confirmado ficaram iguais após a atualização.
+- Em uma cantina simulada, o cliente retirou um ingrediente e escolheu o preparo de uma bebida. A cozinha recebeu o pedido confirmado com ambas as escolhas. Uma reimportação do perfil preservou o pedido já enviado.
+- A interface de mesa e a de quiosque renderizaram ingredientes de um risoto sem foto. Os testes cobriram fotos próprias, pareamento, menus vazios, IDs de mesa e horários configuráveis.
+- O cliente Raspberry foi testado em software. Windows PowerShell foi exercitado com o transporte SSH simulado em Linux. Publicação de certificado, voz na conta OpenAI do operador, áudio, GPIO e inicialização dos serviços no equipamento físico exigem homologação no destino.
+
+## Revisão anterior para publicação pública
 
 Em 30 de novembro de 2026, as suítes locais passaram com **394 testes Python e 74 testes JavaScript**. A compilação TypeScript/Vite, a verificação das entradas de distribuição e a geração dos dois ZIPs também passaram. As verificações cobriram assinatura do atualizador com chaves descartáveis de teste, exclusão de arquivos extras e rejeição de links simbólicos nas entradas selecionadas e preservação da origem já configurada. A validação ocorreu em ambiente de desenvolvimento, sem acessar o servidor do restaurante. Certificado público, implantação em equipamento real, áudio e GPIO precisam de homologação no destino.
 

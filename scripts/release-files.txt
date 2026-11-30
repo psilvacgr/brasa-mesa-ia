@@ -8,6 +8,7 @@ SECURITY.md
 app/components/kiosk-layout.css
 app/components/kiosk-stage.css
 app/components/kiosk-stage.tsx
+app/components/product-image.tsx
 app/components/product-presentation-kiosk.css
 app/components/product-presentation.tsx
 app/globals.css
@@ -35,8 +36,10 @@ docs/HOMOLOGACAO.md
 docs/INSTALACAO_LINUX.md
 docs/INSTALADOR_ATUALIZACOES.md
 docs/OPERACAO.md
+docs/PERFIL_DO_RESTAURANTE.md
 docs/RASPBERRY.md
 docs/VALIDACAO.md
+examples/cafeteria.json
 installer/db_tasks.py
 installer/instalar-brasa.cmd
 installer/instalar-brasa.ps1
@@ -52,6 +55,7 @@ lib/mesa/call-priority.ts
 lib/mesa/catalog.json
 lib/mesa/drink-options.json
 lib/mesa/drink-options.ts
+lib/mesa/menu.ts
 lib/mesa/order-status.ts
 lib/mesa/personality.json
 lib/mesa/presentation.ts
@@ -97,15 +101,20 @@ server/core.py
 server/deployment.py
 server/drink_options.json
 server/manage.py
+server/menu_images.py
 server/personality.json
 server/requirements-dev.txt
 server/requirements.txt
+server/restaurant.py
 server/tests/test_central.py
 server/tests/test_client_updates.py
 server/tests/test_core_legacy.py
 server/tests/test_deployment.py
 server/tests/test_ingredients_presentations.py
+server/tests/test_menu_images.py
+server/tests/test_restaurant.py
 tests/call-priority.test.mjs
+tests/menu.test.mjs
 tests/order-status.test.mjs
 tests/presentation-voice.test.mjs
 tests/voice-client.test.mjs

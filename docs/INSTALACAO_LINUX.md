@@ -2,9 +2,9 @@
 
 Este guia cobre a instalação manual a partir de uma cópia de código revisada. Para a instalação gerenciada ou adoção de uma instalação existente, consulte o [instalador](INSTALADOR_ATUALIZACOES.md) e os [requisitos de confiança dos lançamentos](ATUALIZACOES_ASSINADAS.md).
 
-Este procedimento prepara uma instalação independente. O Site atual do ChatGPT deve permanecer ativo durante os testes. Antes de executar em produção, defina o servidor, usuário/porta SSH e domínio; verifique se já existe um proxy nas portas 80 e 443.
+Este procedimento prepara uma instalação independente. Antes de executar em produção, defina o servidor, usuário/porta SSH e domínio; verifique se já existe um proxy nas portas 80 e 443.
 
-Para testar sem domínio, com certificado público e acesso por IP na porta 8443, siga [ACESSO_POR_IP.md](ACESSO_POR_IP.md). Essa opção usa seu próprio arquivo Compose e mantém HTTPS e autenticação.
+Para usar um IPv4 público com certificado e porta escolhida, siga [ACESSO_POR_IP.md](ACESSO_POR_IP.md). Essa opção usa seu próprio arquivo Compose e mantém HTTPS e autenticação.
 
 ## Pré-requisitos
 
@@ -17,7 +17,7 @@ Referências: [instalação do Docker](https://docs.docker.com/engine/install/),
 
 Se o Docker exigir permissão administrativa, execute os comandos `docker` deste guia com `sudo`. Não é necessário mudar permissões do socket para realizar a instalação.
 
-Antes de usar as portas 80/443, confira contêineres e serviços existentes:
+Antes de usar as portas públicas selecionadas, confira contêineres e serviços existentes:
 
 ```bash
 sudo docker ps --format 'table {{.Names}}\t{{.Ports}}'
@@ -29,7 +29,7 @@ O último comando é necessário quando o Swarm estiver ativo e deve ser executa
 
 ## 1. Obter e configurar
 
-Para avaliar a demonstração manualmente, obtenha por um canal de confiança o SHA completo da revisão aprovada. A configuração abaixo só começa depois de verificar esse identificador em um clone novo. Para implantações mantidas pelo gerenciador, use o [procedimento de assinatura e verificação](ATUALIZACOES_ASSINADAS.md).
+Para instalar manualmente, obtenha por um canal de confiança o SHA completo da revisão aprovada. A configuração abaixo só começa depois de verificar esse identificador em um clone novo. Para implantações mantidas pelo gerenciador, use o [procedimento de assinatura e verificação](ATUALIZACOES_ASSINADAS.md).
 
 ```bash
 read -r -p 'SHA completo da revisão aprovada: ' revisao
@@ -51,28 +51,30 @@ Edite `.env` no servidor e defina:
 | --- | --- |
 | `PUBLIC_BASE_URL` | Origem pública exata, por exemplo `https://brasa.example.org` |
 | `MESA_DEVELOPMENT` | `0` em produção |
-| `OPENAI_API_KEY` | Chave configurada somente neste servidor |
+| `OPENAI_API_KEY` | Chave opcional para voz e IA, configurada somente neste servidor |
 | `BRASA_DOMAIN` | Mesmo hostname, sem protocolo nem caminho; usado pelo Caddy |
-| `ACME_EMAIL` | E-mail operacional para certificados do Caddy |
-| `BRASA_HTTP_PORT` | Porta de loopback do backend, inicialmente `8080` |
+| `BRASA_HTTPS_PORT` | Porta HTTPS externa. Preencha com a porta de `PUBLIC_BASE_URL` quando diferente de 443 no modo DNS ou de 8443 no modo IP. |
+| `ACME_EMAIL` | Contato opcional para certificados do Caddy |
+| `BRASA_HTTP_PORT` | Porta de loopback do backend, com padrão técnico `8080` |
 
-A chave existente no Site do ChatGPT não é exportada por este procedimento. Configure a credencial do novo ambiente diretamente no servidor. O `.env` real não entra na imagem nem no Git.
+Se for ativar voz, configure a chave da conta OpenAI do restaurante diretamente no servidor. O `.env` real não entra na imagem nem no Git.
 
-Para modelos de teste, os valores de modelo do exemplo correspondem à integração existente; confirme disponibilidade e acesso na conta utilizada. A transcrição usa um glossário curto, limitado a 900 caracteres.
+O arquivo de exemplo permite sobrescrever os modelos e a voz da integração com a OpenAI. Confira a disponibilidade na conta do estabelecimento. A transcrição usa um glossário curto, limitado a 900 caracteres.
 
 ## 2. Construir e criar o administrador
 
 ```bash
 docker compose build app
 docker compose run --rm --user 0:0 --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE app python deploy/init_data.py
-docker compose run --rm app python -m server.manage admin create --username admin
+read -r -p 'Login do novo administrador: ' login
+docker compose run --rm app python -m server.manage admin create --username "$login"
 ```
 
 O último comando solicita a senha sem mostrá-la. Não existe senha padrão; não coloque a senha como argumento ou dentro do `.env`. O aplicativo utiliza o UID/GID `10001`, com volume de dados separado e sistema de arquivos da imagem somente para leitura.
 
 ## 3A. Usar o Caddy incluído
 
-Use esta opção somente quando as portas públicas 80/443 estiverem disponíveis para esta aplicação. O Caddy obtém e renova o certificado para o domínio configurado; o DNS precisa estar correto e as portas devem alcançar o contêiner.
+Use esta opção quando a porta 80 e a porta HTTPS da origem estiverem disponíveis para esta aplicação. A emissão para domínio pode exigir também acesso à porta 443, conforme o desafio usado. O Caddy obtém e renova o certificado para o domínio configurado; o DNS precisa estar correto e as portas devem alcançar o contêiner.
 
 ```bash
 docker compose -f compose.yaml -f compose.https.yaml up -d
@@ -110,6 +112,10 @@ O exemplo Nginx não instala certificados, não altera sites existentes e não d
 
 Defina `FORWARDED_ALLOW_IPS` com o endereço de origem real do proxy visto pelo contêiner. Em Docker, ele pode ser o gateway da bridge em vez de `127.0.0.1`. Confie apenas nesse proxy administrado; não habilite confiança global em cabeçalhos encaminhados.
 
+## 4. Importar o cardápio
+
+Prepare o [perfil do restaurante](PERFIL_DO_RESTAURANTE.md) e importe-o na aplicação em execução. Confira no painel o nome do estabelecimento, as categorias e os preços. Uma base existente conserva os produtos e pedidos já cadastrados.
+
 ## Verificação inicial
 
 ```bash
@@ -126,6 +132,4 @@ Em **Configurações → Totens do restaurante**, gere um código para cada mesa
 
 Somente para desenvolvimento no próprio computador, configure `PUBLIC_BASE_URL=http://localhost:8080` e `MESA_DEVELOPMENT=1` em um arquivo local ignorado pelo Git. O modo de desenvolvimento não deve ser usado como atalho para publicar o serviço em HTTP na internet ou na rede do restaurante.
 
-## Situação da migração
-
-Esta instalação inicia seu próprio banco. Os pedidos e chamados de demonstração do Site no ChatGPT não são copiados automaticamente. Não desative o Site antigo nem altere o domínio em uso antes da aprovação do roteiro de homologação.
+Antes de liberar a operação, faça um pedido e confira a cozinha seguindo o [roteiro de homologação](HOMOLOGACAO.md).

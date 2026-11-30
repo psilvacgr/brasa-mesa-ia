@@ -16,7 +16,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path('installer').resolve()))
-from manager import Failure, env_value, public_origin
+from manager import Failure, env_value, proxy_settings, public_origin
 
 path = Path('.env')
 if path.is_symlink():
@@ -24,6 +24,9 @@ if path.is_symlink():
 text = path.read_text(encoding='utf-8')
 try:
     origin, address = public_origin(env_value(text, 'PUBLIC_BASE_URL'))
+    settings = proxy_settings(origin)
+    if not settings['BRASA_IP'] or (env_value(text, 'BRASA_HTTPS_PORT') or '8443') != settings['BRASA_HTTPS_PORT']:
+        raise Failure('Confira o IPv4 e BRASA_HTTPS_PORT correspondentes à origem em .env.')
 except Failure as exc:
     raise SystemExit(str(exc))
 if env_value(text, 'BRASA_IP') != address or env_value(text, 'MESA_DEVELOPMENT') != '0':
@@ -33,25 +36,27 @@ PYCONF
 )"
 chmod 600 -- .env
 # The local .env is the authority for the three settings validated above.
-unset PUBLIC_BASE_URL BRASA_IP MESA_DEVELOPMENT
+unset PUBLIC_BASE_URL BRASA_IP BRASA_HTTPS_PORT MESA_DEVELOPMENT
 
 # Check host listeners AND Swarm ingress before making changes.
-python3 - <<'PY'
+python3 - "$origin" <<'PY'
+import sys
+from urllib.parse import urlsplit
 import re
 import subprocess
 
-ports = {80, 8443}
+ports = {80, urlsplit(sys.argv[1]).port or 443}
 listeners = subprocess.check_output(['ss', '-H', '-ltn'], text=True)
 for line in listeners.splitlines():
     address = line.split()[3]
     if int(address.rsplit(':', 1)[1]) in ports:
-        raise SystemExit('Porta 80 ou 8443 em uso. Preserve o serviço existente e confira o guia de acesso por IP.')
+        raise SystemExit('Uma das portas configuradas já está em uso. Preserve o serviço existente e confira o guia de acesso por IP.')
 state = subprocess.check_output(['docker', 'info', '--format', '{{.Swarm.LocalNodeState}}'], text=True).strip()
 if state == 'active':
     services = subprocess.check_output(['docker', 'service', 'ls', '--format', '{{.Name}} {{.Ports}}'], text=True)
-    if re.search(r'\*:(?:80|8443)->', services):
-        raise SystemExit('Porta 80 ou 8443 reservada no Swarm. Nenhum serviço foi alterado.')
-print('Portas 80 e 8443 disponíveis nas verificações locais.')
+    if any(re.search(rf'\*:{port}->', services) for port in ports):
+        raise SystemExit('Porta configurada reservada no Swarm. Nenhum serviço foi alterado.')
+print('As portas configuradas estão disponíveis nas verificações locais.')
 PY
 
 brasa_compose=(docker compose -f compose.yaml -f compose.ip.yaml)

@@ -1,14 +1,12 @@
 # Instalação e atualizações do Brasa · Mesa IA
 
-Nos exemplos de pareamento, `192.0.2.10` é reservado para documentação. Substitua-o pelo endereço real da sua instalação.
-
 O servidor Linux guarda as credenciais, o banco, as configurações e as cópias de recuperação. O Raspberry recebe do servidor uma credencial limitada à sua mesa. O repositório público distribui o código e os exemplos.
 
 ## 1. Preparar o instalador
 
 Antes de usar o gerenciador, siga o guia de [versões assinadas e migração](ATUALIZACOES_ASSINADAS.md) para autenticar o instalador inicial e provisionar a chave pública do publicador. O primeiro lançamento assinado precisa estar disponível. O código também pode ser avaliado pela [instalação manual](INSTALACAO_LINUX.md) em uma cópia revisada.
 
-No Windows, abra `installer/instalar-brasa.cmd` na cópia verificada, informe o IPv4 e o usuário SSH do **seu** servidor e confira o destino exibido antes de autorizar a transferência. Compare a identidade SSH com a informação fornecida pelo administrador do servidor. O bootstrap usa OpenSSH do Windows e solicita as credenciais no terminal, quando necessário.
+No Windows, abra `installer/instalar-brasa.cmd` na cópia verificada, informe o host, a porta e o usuário SSH do **seu** servidor, além da origem HTTPS pública do restaurante e confira o destino exibido antes de autorizar a transferência. Compare a identidade SSH com a informação fornecida pelo administrador do servidor. O bootstrap usa OpenSSH do Windows e solicita as credenciais no terminal, quando necessário.
 
 No Linux, execute na pasta do projeto. Informe a origem pública da instalação e, para adotar uma instalação anterior, o diretório existente. O exemplo lê ambos no terminal.
 
@@ -18,7 +16,7 @@ read -r -p 'Pasta da instalação a adotar: ' pasta
 sudo bash installer/install.sh --public-url "$origem" --adopt "$pasta"
 ```
 
-Para uma instalação nova, omita `--adopt`. A opção `--install-dependencies` permite instalar dependências ausentes. O servidor precisa de Ubuntu 22.04 ou mais recente, Python 3.10+, systemd e Docker com Compose. Na implantação por IPv4, confira a disponibilidade das portas 80 e 8443 conforme o [guia de HTTPS por IP](ACESSO_POR_IP.md).
+Para uma instalação nova, omita `--adopt`. Para cadastrar o cardápio ao instalar, acrescente `--restaurant-profile "$perfil"`, onde `perfil` é o caminho de um JSON privado no Linux. No assistente PowerShell, `-RestaurantProfile` também aponta para o arquivo no Linux. Você pode instalar com o cardápio vazio e cadastrá-lo depois com `sudo brasa restaurant --file "$perfil"`. [Formato e exemplo](PERFIL_DO_RESTAURANTE.md). A opção `--install-dependencies` permite instalar dependências ausentes. O servidor precisa de Ubuntu 22.04 ou mais recente, Python 3.10+, systemd e Docker com Compose. Na implantação por IPv4, confira a disponibilidade da porta 80 e da porta HTTPS escolhida conforme o [guia de HTTPS por IP](ACESSO_POR_IP.md).
 
 ## 2. Atualizações
 
@@ -40,7 +38,8 @@ Execute no terminal SSH:
 sudo brasa status
 sudo brasa update
 sudo brasa auto-update off
-sudo brasa auto-update on
+read -r -p 'Horário local para atualização (HH:MM): ' horario
+sudo brasa auto-update on --at "$horario"
 sudo brasa rollback
 ```
 
@@ -79,10 +78,11 @@ No Raspberry Pi OS com sessão gráfica, Python 3.10+, suporte a `venv`, Chromiu
 
 ```bash
 bash install-managed.sh
-~/.local/bin/brasa-cliente pair --server https://192.0.2.10:8443
+read -r -p 'Origem HTTPS deste restaurante: ' origem
+~/.local/bin/brasa-cliente pair --server "$origem"
 ```
 
-No site Linux, entre em **Configurações → Totens do restaurante** e crie o código temporário com o nome do equipamento e sua mesa. O comando de pareamento solicita esse código sem exibi-lo. Alternativamente, `bash install-managed.sh --server https://192.0.2.10:8443` já solicita o pareamento durante a primeira instalação.
+No site Linux, entre em **Configurações → Totens do restaurante** e crie o código temporário com o nome do equipamento e sua mesa. O comando de pareamento solicita esse código sem exibi-lo. Alternativamente, `bash install-managed.sh --server "$origem"` já solicita o pareamento durante a primeira instalação.
 
 O serviço local abre somente em `127.0.0.1:8080`. No Chromium desse Raspberry, abra `http://localhost:8080/?kiosk=1`, autorize o microfone e confira saída de áudio e botão. A mesa é fixada pelo servidor no pareamento. O início automático do Chromium é separado: configure o `kiosk.sh` da versão `~/.local/share/brasa-mesa-ia/current/` no autostart da sessão gráfica.
 
@@ -93,19 +93,20 @@ As versões ficam em `~/.local/share/brasa-mesa-ia/releases/`, com o link `curre
 ~/.local/bin/brasa-cliente update --check-only
 ~/.local/bin/brasa-cliente update
 ~/.local/bin/brasa-cliente auto-update off
-~/.local/bin/brasa-cliente auto-update on
+read -r -p 'Horário local no totem (HH:MM): ' horario
+~/.local/bin/brasa-cliente auto-update on --at "$horario"
 systemctl --user list-timers brasa-mesa-cliente-update.timer
 journalctl --user -u brasa-mesa-cliente-update.service -n 60
 ```
 
 `--check-only` também respeita a quietude: um totem em uso pode adiar até a consulta de atualização. Para uma parada manual combinada, existe `brasa-cliente update --allow-busy`. Não há comando manual de rollback no cliente; a reversão descrita acima ocorre automaticamente se a ativação de uma atualização falhar.
 
-Os serviços e o timer são do usuário. Precisam do gerenciador `systemd --user` ativo no horário programado; o instalador não habilita *lingering*, login automático do Linux ou abertura automática do navegador. Em um totem, configure e valide a sessão gráfica conforme a política do equipamento. Sem sessão/gerenciador de usuário ativo, não conte com atualização naquele horário.
+O timer começa desligado. O horário escolhido usa o fuso do equipamento. Os serviços e o timer são do usuário. Precisam do gerenciador `systemd --user` ativo no horário programado; o instalador não habilita *lingering*, login automático do Linux ou abertura automática do navegador. Em um totem, configure e valide a sessão gráfica conforme a política do equipamento. Sem sessão/gerenciador de usuário ativo, não conte com atualização naquele horário.
 
 Se um dispositivo foi revogado, gere um novo código administrativo e pareie novamente:
 
 ```bash
-~/.local/bin/brasa-cliente pair --server https://192.0.2.10:8443 --replace
+~/.local/bin/brasa-cliente pair --server "$origem" --replace
 ```
 
 O serviço é reiniciado após o novo pareamento. Não substitua o arquivo privado por uma cópia de outro totem.
@@ -114,4 +115,4 @@ O serviço é reiniciado após o novo pareamento. Não substitua o arquivo priva
 
 O projeto inclui testes automatizados dos contratos de autenticação, isolamento por mesa, integridade dos pacotes, disponibilidade e recuperação. A construção de uma imagem não substitui a homologação funcional do atendimento; não há uma esteira de CI configurada por este procedimento.
 
-Docker, `systemd`, emissão pública do certificado, conexão SSH do Windows e áudio/GPIO do Raspberry precisam ser verificados nos equipamentos reais. Os testes deste ambiente não constituem comprovação de implantação nesse servidor. Mantenha o Site do ChatGPT até concluir os testes de login, pedido, cozinha, chamado humano, voz e atualização no Linux e no totem.
+Docker, `systemd`, emissão pública do certificado, conexão SSH do Windows e áudio/GPIO do Raspberry precisam ser verificados nos equipamentos reais. Os testes deste ambiente não constituem comprovação de implantação nesse servidor. Conclua os testes de login, pedido, cozinha, chamado, voz e atualização antes de colocar as mesas em operação.

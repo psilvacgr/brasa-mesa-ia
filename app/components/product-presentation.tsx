@@ -1,11 +1,13 @@
 import { useEffect, useRef } from "react";
 import { ArrowLeft, ArrowRight, Check, Flame, LoaderCircle, Mic, MicOff, Volume2, X } from "lucide-react";
+import { ProductImage } from "./product-image";
+import { categoryLabel } from "@/lib/mesa/menu";
 import type { PresentationFrame } from "@/lib/mesa/presentation";
 import type { MicrophoneState } from "@/lib/mesa/voice";
 import { ingredientLabelLines, ingredientShape, type IngredientShape } from "@/lib/mesa/burger-layers";
 import "./product-presentation-kiosk.css";
 
-type PresentationProduct = { id:string; name:string; category:"burger"|"drink"; ingredients:string[]; image:string; description:string; price_cents:number; promo_price_cents?:number|null };
+type PresentationProduct = { id:string; name:string; category:string; ingredients:string[]; image?:string; description:string; price_cents:number; promo_price_cents?:number|null };
 type Props = { product:PresentationProduct; frame:PresentationFrame; live:boolean; assistantName:string; step:number; stepCount:number; onStep:(step:number)=>void; onClose:()=>void; kiosk?:boolean; microphoneState?:MicrophoneState; onMicrophoneToggle?:()=>void; microphoneDisabled?:boolean };
 const currency = new Intl.NumberFormat("pt-BR", {style:"currency", currency:"BRL"});
 
@@ -28,7 +30,7 @@ export function ProductPresentation({product,frame,live,assistantName,step,stepC
     document.addEventListener("keydown", keyboard);
     return () => { document.removeEventListener("keydown", keyboard); document.body.style.overflow = overflow; if(previous?.isConnected)previous.focus(); };
   }, []);
-  const layers = frame.view === "layers" && product.category === "burger";
+  const layers = frame.view === "layers" && product.ingredients.length > 0;
   const active = layers && frame.ingredient_index !== null && product.ingredients[frame.ingredient_index] ? frame.ingredient_index : null;
   const microphoneEnabled = microphoneState !== "off";
   const microphoneLabel = microphoneState === "starting" ? "Ativando microfone…" : microphoneState === "on" ? "Microfone ligado" : "Microfone desligado";
@@ -37,12 +39,12 @@ export function ProductPresentation({product,frame,live,assistantName,step,stepC
     <section ref={panel} className={`product-presentation product-presentation-kiosk ${layers?"kiosk-product-layers":"kiosk-product-photo"}`} role="dialog" aria-modal="true" aria-labelledby="presentation-title" aria-describedby="presentation-narration">
       {layers?<div className="kiosk-layers-stage">
         <header className="kiosk-layers-heading"><span>Ingrediente por ingrediente</span><h2 id="presentation-title">{product.name}</h2></header>
-        <figure className="burger-layers"><BurgerLayers ingredients={product.ingredients} active={active}/><figcaption>Ilustração dos ingredientes</figcaption></figure>
+        <IngredientList product={product} active={active}/>
         <div className="kiosk-layer-caption" id="presentation-narration" aria-live={live?"off":"polite"}>
-          {active!==null?<><span>{active+1} de {product.ingredients.length}</span><strong>{product.ingredients[active]}</strong></>:<strong>Conheça cada camada.</strong>}
+          {active!==null?<><span>{active+1} de {product.ingredients.length}</span><strong>{product.ingredients[active]}</strong></>:<strong>Ingredientes do cardápio.</strong>}
         </div>
       </div>:<div className="kiosk-product-hero">
-        <img src={product.image} alt={product.name}/>
+        <ProductImage src={product.image} alt={product.name}/>
         {product.promo_price_cents!=null?<span className="kiosk-product-offer"><Flame size={16} aria-hidden="true"/>Em oferta</span>:null}
         <h2 id="presentation-title">{product.name}</h2>
       </div>}
@@ -65,10 +67,10 @@ export function ProductPresentation({product,frame,live,assistantName,step,stepC
         <button ref={close} className="presentation-close" onClick={onClose} aria-label={live?"Encerrar conversa e fechar apresentação":"Fechar apresentação"}>{live?<MicOff size={20}/>:<X size={22}/>}<span>{live?"Encerrar":"Fechar"}</span></button>
       </header>
       <div className="presentation-content">
-        {layers?<figure className="burger-layers"><BurgerLayers ingredients={product.ingredients} active={active}/><figcaption>Ilustração dos ingredientes</figcaption></figure>:<div className="presentation-photo"><img src={product.image} alt={product.name}/><span>Foto do cardápio</span></div>}
+        {layers?<IngredientList product={product} active={active}/>:<div className="presentation-photo"><ProductImage src={product.image} alt={product.name}/></div>}
         <div className="presentation-copy">
-          <span className="presentation-detail-label">{layers?(active===null?"O que vai no seu lanche":`Ingrediente ${active+1} de ${product.ingredients.length}`):"FEITO NA BRASA"}</span>
-          {active!==null?<h3>{product.ingredients[active]}</h3>:!layers?<h3>Conheça seu próximo favorito.</h3>:null}
+          <span className="presentation-detail-label">{layers?(active===null?"Ingredientes":`Ingrediente ${active+1} de ${product.ingredients.length}`):categoryLabel(product.category)}</span>
+          {active!==null?<h3>{product.ingredients[active]}</h3>:null}
           <p id="presentation-narration" aria-live={live?"off":"polite"}>{frame.narration||product.description}</p>
           {live?<small className="presentation-voice-hint">{microphoneState === "on" ? "Pode falar para interromper ou tirar uma dúvida." : "Ligue o microfone para conversar."}</small>:<small className="presentation-voice-hint">Use as setas para explorar a apresentação.</small>}
         </div>
@@ -76,6 +78,19 @@ export function ProductPresentation({product,frame,live,assistantName,step,stepC
       {!live?<footer className="presentation-controls"><button onClick={()=>onStep(step-1)} disabled={step<=0}><ArrowLeft size={18}/>Anterior</button><span>{step+1} / {stepCount}</span>{step<stepCount-1?<button onClick={()=>onStep(step+1)}>Próximo<ArrowRight size={18}/></button>:<button onClick={onClose}>Concluir<Check size={18}/></button>}</footer>:<div className="presentation-live-foot">{microphoneControl}</div>}
     </section>
   </div>;
+}
+
+function IngredientList({product,active}:{product:PresentationProduct;active:number|null}) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (active !== null) list.current?.children[active]?.scrollIntoView({block:"nearest"});
+  }, [active,product.id]);
+  if (product.category === "burger") {
+    return <figure className="burger-layers"><BurgerLayers ingredients={product.ingredients} active={active}/><figcaption>Ilustração dos ingredientes</figcaption></figure>;
+  }
+  return <ul ref={list} className="presentation-ingredient-list" aria-label="Ingredientes">
+    {product.ingredients.map((ingredient,index)=><li key={ingredient} aria-current={index===active?"step":undefined}>{ingredient}</li>)}
+  </ul>;
 }
 
 function BurgerLayers({ingredients,active}:{ingredients:string[];active:number|null}) {

@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from .auth import AuthStore
 from .core import APIError, Store
 from .deployment import readiness
+from .restaurant import read_profile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,6 +29,11 @@ def main(argv=None):
     for name in ('create', 'reset-password'):
         sub = admin_actions.add_parser(name)
         sub.add_argument('--username', required=True)
+    restaurant = commands.add_parser('restaurant', help='Gerenciar o perfil privado e o cardápio')
+    restaurant_actions = restaurant.add_subparsers(dest='action', required=True)
+    for action_name in ('validate', 'import'):
+        sub = restaurant_actions.add_parser(action_name)
+        sub.add_argument('--file', required=True, help='Perfil JSON local ou - para entrada padrão')
     backup = commands.add_parser('backup')
     backup.add_argument('--output', type=Path, required=True)
     commands.add_parser('status')
@@ -38,7 +44,16 @@ def main(argv=None):
         return
     if args.command == 'backup' and not args.db.is_file():
         parser.exit(1, 'O banco de origem não existe; nenhum backup foi criado.\n')
-    Store(args.db, Path(__file__).with_name('catalog.json'))
+    if args.command == 'restaurant':
+        try:
+            profile = read_profile(args.file)
+        except (ValueError, OSError, RecursionError) as error:
+            parser.exit(1, f'Perfil inválido: {error}\n')
+        if args.action == 'import':
+            Store(args.db).import_restaurant(profile)
+        print('Perfil válido.' if args.action == 'validate' else 'Perfil importado. Produtos no arquivo: %d.' % len(profile['products']))
+        return
+    Store(args.db)
     auth = AuthStore(args.db)
     try:
         if args.command == 'admin':

@@ -1,12 +1,12 @@
-# Bia: retiradas e apresentação do cardápio
+# Atendimento, retiradas e apresentação do cardápio
 
 ## Retirar ingredientes
 
-O rascunho registra `removed_ingredients` por linha, com os nomes do catálogo. A Bia pode registrar a retirada ao adicionar o lanche ou usar `set_removed_ingredients` para ajustar uma linha existente. A lista completa substitui a anterior; uma lista vazia restaura os ingredientes. Notas, quantidade e preço são preservados. Quantidades e observações também podem ser alteradas sem perder as retiradas.
+O rascunho registra `removed_ingredients` por linha, com os nomes do catálogo. A assistente pode registrar a retirada ao adicionar o produto ou usar `set_removed_ingredients` para ajustar uma linha existente. A lista completa substitui a anterior; uma lista vazia restaura os ingredientes. Notas, quantidade e preço são preservados. Quantidades e observações também podem ser alteradas sem perder as retiradas.
 
-As marcações “Sem…” aparecem no carrinho, na revisão, na cozinha e no acompanhamento do pedido. Lanches iguais com retiradas diferentes ficam em linhas separadas. Uma mudança invalida a revisão anterior: o cliente precisa revisar e confirmar novamente. Pedidos enviados não são alterados por essas ferramentas; a Bia orienta solicitar ajuda do garçom. A retirada não é uma garantia sobre alergias ou contaminação cruzada.
+As marcações “Sem…” aparecem no carrinho, na revisão, na cozinha e no acompanhamento do pedido. Produtos iguais com retiradas diferentes ficam em linhas separadas. Uma mudança invalida a revisão anterior: o cliente precisa revisar e confirmar novamente. Pedidos enviados não são alterados por essas ferramentas; a assistente orienta solicitar ajuda do garçom. A retirada não é uma garantia sobre alergias ou contaminação cruzada.
 
-Na tela, abra o lanche e marque os ingredientes que deseja retirar. Exemplos para conversar com a Bia: “Quero um Clássico sem cebola e sem tomate” e “Retire a cebola do meu Clássico”. Se houver mais de uma linha possível, a Bia deve esclarecer qual delas o cliente quer ajustar.
+Na tela, abra o produto e marque os ingredientes que deseja retirar. Exemplos para conversar com a assistente: “Quero uma tapioca sem tomate” e “Retire o tomate da minha tapioca”. Se houver mais de uma linha possível, a assistente deve esclarecer qual delas o cliente quer ajustar.
 
 ## Foto durante a fala e ingredientes em camadas
 
@@ -14,7 +14,7 @@ Na tela, abra o lanche e marque os ingredientes que deseja retirar. Exemplos par
 
 O navegador pede uma resposta de áudio por trecho, com ferramentas desativadas durante essa leitura. Cada resposta recebe identificadores próprios; o quadro aparece ao receber `output_audio_buffer.started` daquela resposta. O próximo trecho só é solicitado depois de a resposta terminar e seu buffer de áudio ser drenado. Deltas de transcrição não controlam a troca das imagens.
 
-O desenho do lanche é uma ilustração SVG leve, com uma camada para cada ingrediente real do catálogo e destaque no ingrediente narrado. Não é uma fotografia do lanche desmontado. A tela respeita redução de movimento e foi adaptada para 800×480 e 480×800.
+Pratos mostram a lista de ingredientes do cardápio com destaque para o ingrediente narrado. A categoria legada de hambúrguer também pode mostrar as camadas ilustradas. A tela respeita redução de movimento e foi adaptada para 800×480 e 480×800.
 
 Uma nova fala, texto digitado, cancelamento ou encerramento interrompe a apresentação. Respostas atrasadas não podem retomar a sequência anterior. Se os eventos de reprodução não chegarem, a apresentação encerra após um limite de segurança, sem adivinhar o tempo da fala. O início do quadro acompanha o evento de streaming do servidor; ainda pode haver pequeno atraso de rede/reprodução no equipamento. A sincronização física com microfone e alto-falante precisa ser homologada no Raspberry.
 
@@ -22,7 +22,7 @@ Na conversa somente por texto, a apresentação usa controles Anterior/Próximo 
 
 ## Tela de atendimento do quiosque
 
-No Raspberry pareado, ou ao abrir com `?kiosk=1`, o atendimento ocupa a tela com fundo creme e a esfera laranja da Bia. A esfera anima durante a fala, com estados discretos de conexão, escuta e encerramento. A preferência de redução de movimento é respeitada. O microfone só é iniciado pela ação do cliente.
+No Raspberry pareado, ou ao abrir com `?kiosk=1`, o atendimento ocupa a tela com fundo creme e a esfera laranja da assistente. A esfera anima durante a fala, com estados discretos de conexão, escuta e encerramento. A preferência de redução de movimento é respeitada. O microfone só é iniciado pela ação do cliente.
 
 O botão **Tela inteira** solicita a tela cheia do navegador após o toque; o cliente pode sair pelo mesmo controle ou pela tecla Esc. Isso é separado da abertura do Chromium em modo quiosque pelo `kiosk.sh`. Se o navegador negar a solicitação, a interface informa a alternativa de usar F11.
 
@@ -39,7 +39,7 @@ O servidor produz um pacote do cliente com a nova interface. No cliente com inst
 ~/.local/bin/brasa-cliente update
 ```
 
-A atualização preserva o pareamento e respeita as verificações de atividade. O timer configurado verifica diariamente às 05h em America/Cuiaba, com até cinco minutos de variação. Atualizar só o servidor não comprova que um Raspberry físico já recebeu o pacote.
+A atualização preserva o pareamento e respeita as verificações de atividade. A verificação automática é opcional. O operador escolhe o horário local; o timer do totem permite até cinco minutos de variação. Atualizar só o servidor não comprova que um Raspberry físico já recebeu o pacote.
 
 ## Validação desta alteração
 

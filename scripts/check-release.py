@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from deploy.package_client import MAX_UNCOMPRESSED_BYTES, regular_bytes, web_files
+from deploy.package_client import MAX_UNCOMPRESSED_BYTES, check_device_template, regular_bytes, web_files
 
 
 def source_files():
@@ -34,12 +34,11 @@ def checked_source(path, remaining=MAX_UNCOMPRESSED_BYTES):
     if name == '.env.example':
         for line in data.decode().splitlines():
             key, _, value = line.partition('=')
-            if key.strip() in {'OPENAI_API_KEY', 'ADMIN_TOKEN', 'ADMIN_PASSWORD', 'DEVICE_TOKEN'} and value.strip():
-                raise ValueError('.env.example: campo sensível deve ficar vazio')
+            if key.strip() in {'OPENAI_API_KEY', 'ADMIN_TOKEN', 'ADMIN_PASSWORD', 'DEVICE_TOKEN',
+                               'PUBLIC_BASE_URL', 'BRASA_IP', 'BRASA_DOMAIN', 'ACME_EMAIL'} and value.strip():
+                raise ValueError('.env.example: dados da instalação devem ficar vazios')
     if name == 'raspberry/config.example.json':
-        config = json.loads(data)
-        if not isinstance(config, dict) or set(config) - {'server_url', 'gpio_pin'}:
-            raise ValueError('raspberry/config.example.json: campos inesperados')
+        check_device_template(data)
     return data
 
 

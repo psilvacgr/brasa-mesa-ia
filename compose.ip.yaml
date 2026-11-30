@@ -11,7 +11,7 @@ services:
       BRASA_IP: ${BRASA_IP:?Set BRASA_IP in .env}
     ports:
       - "80:80"
-      - "8443:8443"
+      - "${BRASA_HTTPS_PORT:-8443}:8443"
     volumes:
       - ./deploy/Caddyfile.ip:/etc/caddy/Caddyfile:ro
       - caddy_ip_data:/data

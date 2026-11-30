@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import core, deployment
+from . import core, deployment, menu_images
 from .auth import AuthStore
 from .client_updates import package_response, snapshot_package
 
@@ -44,7 +44,7 @@ def create_app(db_path: Optional[Path] = None, catalog_path: Optional[Path] = No
     config = configuration(public_base_url, development)
     os.umask(0o077)
     database = Path(db_path or os.getenv('MESA_DB_PATH', str(PROJECT_ROOT / 'data' / 'mesa.sqlite3')))
-    store = core.Store(database, Path(catalog_path or Path(__file__).with_name('catalog.json')))
+    store = core.Store(database, catalog_path)
     auth = AuthStore(database)
     deployment.initialize(database)
     web = Path(web_path or PROJECT_ROOT / 'dist').resolve()
@@ -66,6 +66,8 @@ def create_app(db_path: Optional[Path] = None, catalog_path: Optional[Path] = No
                 return None
             return auth.principal(None, authorization[7:].strip())
         return auth.principal(request.cookies.get(COOKIE_NAME), None)
+
+    menu_images.register(app, database.parent / 'menu-images', request_principal)
 
     @app.middleware('http')
     async def security(request, call_next):
@@ -245,9 +247,9 @@ def create_app(db_path: Optional[Path] = None, catalog_path: Optional[Path] = No
     async def new_session(request: Request):
         data = await body(request)
         p = request.state.principal
-        table = data.get('table', p.get('table', '07'))
+        table = core.table_identifier(data.get('table', p.get('table')))
         if p['role'] == 'device':
-            if str(table).lstrip('0') != p['table'].lstrip('0'):
+            if table != p['table']:
                 raise core.APIError(403, 'A mesa deste dispositivo é fixa.', 'TABLE_FORBIDDEN')
             if not auth.allow_attempt('session:' + p['id'], 120, 3600):
                 raise core.APIError(429, 'Limite de novos atendimentos atingido.', 'RATE_LIMITED')

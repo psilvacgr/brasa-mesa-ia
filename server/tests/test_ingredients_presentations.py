@@ -195,7 +195,7 @@ def test_demo_ambiguous_or_absent_ingredients_require_clarification(store, sid):
     add(store, sid, 'bacon')
     before = store.session(sid)
     result = core.demo_chat(store, sid, 'tira cebola')
-    assert result['session'] == before and 'qual lanche' in result['message']
+    assert result['session'] == before and 'qual item' in result['message']
     result = core.demo_chat(store, sid, 'tira abacaxi do bacon')
     assert result['session'] == before and 'Qual ingrediente' in result['message']
     result = core.demo_chat(store, sid, 'quero um bacon sem tomate')
@@ -210,7 +210,7 @@ def test_demo_same_product_different_lines_needs_target_and_no_invented_burger(s
     add(store, sid)
     before = store.session(sid)
     result = core.demo_chat(store, sid, 'tira tomate do clássico')
-    assert result['session'] == before and 'qual lanche' in result['message']
+    assert result['session'] == before and 'qual item' in result['message']
     result = core.demo_chat(store, sid, 'quero um clássico sem bacon')
     assert result['session'] == before and 'Qual ingrediente' in result['message']
 

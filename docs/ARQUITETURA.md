@@ -38,9 +38,9 @@ Endpoints administrativos, como listas globais da cozinha, chamados, alteraçõe
 
 ## Limites desta implantação
 
-- Um servidor e um processo Uvicorn atendem a demonstração. Não execute réplicas independentes com cópias do banco, pois os pedidos ficariam separados.
+- Cada instalação usa um servidor e um processo Uvicorn. Não execute réplicas independentes com cópias do banco, pois os pedidos ficariam separados.
 - O áudio exige internet. O cliente não executa um modelo de IA local nem recebe a chave da OpenAI.
-- O novo servidor e o Site hospedado no ChatGPT têm bancos separados. Não foi implementada sincronização ou migração automática do D1.
+- Cada instalação mantém o próprio banco e as fotos do seu cardápio. O perfil local é importado quando o operador solicita.
 - GPIO, orientação da tela, eco e volume precisam de verificação no Raspberry real.
 
 ## Estrutura do código
@@ -48,7 +48,7 @@ Endpoints administrativos, como listas globais da cozinha, chamados, alteraçõe
 | Diretório | Conteúdo |
 | --- | --- |
 | `app`, `web`, `public` | Interface React e recursos visuais |
-| `lib/mesa` | Cliente de voz, regras de interface e definições canônicas do cardápio/Bia |
+| `lib/mesa` | Cliente de voz, apresentação do cardápio e regras de atendimento |
 | `server` | API Linux, regras de negócio e autenticação |
 | `raspberry` | Cliente local do totem e serviço GPIO |
 | `deploy` | Configuração de proxy, verificação de saúde e rotinas operacionais |

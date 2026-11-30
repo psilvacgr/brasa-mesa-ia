@@ -28,3 +28,7 @@ raspberry/web/
 *.log
 .DS_Store
 graphify-out/
+
+# Perfis e fotografias do operador
+restaurant.local.json
+menu-images/

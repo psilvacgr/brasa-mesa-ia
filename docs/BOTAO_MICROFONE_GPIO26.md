@@ -1,6 +1,6 @@
-# Botão do microfone da Bia no Raspberry
+# Exemplo de botão do microfone em BCM 26
 
-O botão momentâneo normalmente aberto liga **GPIO26 / BCM 26 / pino físico 37** ao **GND / pino físico 39**. O pull-up é interno: solto é HIGH; pressionado é LOW. O botão controla a captura por software e não participa da conexão de áudio. O pino físico 26 não é usado.
+Neste exemplo de montagem, o botão momentâneo normalmente aberto liga **GPIO26 / BCM 26 / pino físico 37** ao **GND / pino físico 39**. O pull-up é interno: solto é HIGH; pressionado é LOW. O botão controla a captura por software e não participa da conexão de áudio. O pino físico 26 não é usado.
 
 ## Verificação antes de habilitar
 
@@ -80,13 +80,13 @@ Os testes de permissões POSIX e links simbólicos do cliente devem ser executad
 
 Resultado desta alteração: `raspberry/tests/test_client.py` executado em Linux isolado com Docker teve **64 testes aprovados, 1 aviso, em 2,17 segundos**. O GPIO nesses testes é simulado; a execução não ocorreu no Raspberry real. O resultado inclui os testes POSIX que não podem ser validados da mesma forma no Windows. Na entrega desta revisão, o acesso SSH ao Raspberry estava indisponível; o GPIO não foi habilitado e a inspeção de conflito com a tela, o circuito e os cliques físicos continuam pendentes.
 
-No Raspberry real, validar: inicialização com microfone desligado; clique liga e segundo clique desliga; pressão longa não alterna repetidamente; cliques rápidos respeitam o filtro; o botão na tela acompanha o físico; desligar durante uma frase não envia a fala parcial; reativar não reproduz entrada antiga; a resposta da Bia continua após desligar; LCD permanece funcional. Validar áudio e sincronização com uma conversa real, distinguindo esse resultado de testes simulados. Registrar a inspeção do GPIO e os resultados físicos no relatório da implantação.
+No Raspberry real, validar: inicialização com microfone desligado; clique liga e segundo clique desliga; pressão longa não alterna repetidamente; cliques rápidos respeitam o filtro; o botão na tela acompanha o físico; desligar durante uma frase não envia a fala parcial; reativar não reproduz entrada antiga; a resposta da assistente continua após desligar; LCD permanece funcional. Validar áudio e sincronização com uma conversa real, distinguindo esse resultado de testes simulados. Registrar a inspeção do GPIO e os resultados físicos no relatório da implantação.
 
 ## Arquivos desta alteração
 
 - `lib/mesa/voice.ts`: estado e alternância da captura, descarte de entrada e preservação da conexão e reprodução.
 - `app/page.tsx`: integração do botão físico e dos controles da tela com o estado do microfone.
-- `app/components/kiosk-stage.tsx`: controle e indicação do microfone na tela da Bia.
+- `app/components/kiosk-stage.tsx`: controle e indicação do microfone na tela da assistente.
 - `app/components/product-presentation.tsx` e `app/components/product-presentation-kiosk.css`: controle acessível durante a apresentação de produtos.
 - `raspberry/client.py`: ponte GPIO, debounce, entrega exclusiva de eventos e liberação de recursos.
 - `raspberry/tests/test_client.py`: testes da ponte, ciclo de vida e contrato WebSocket.

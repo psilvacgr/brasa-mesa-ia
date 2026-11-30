@@ -25,7 +25,7 @@ RUN groupadd --gid 10001 brasa \
     && install -d -m 0700 -o brasa -g brasa /data /data/backups
 COPY server/requirements.txt ./server/requirements.txt
 RUN pip install --no-cache-dir -r server/requirements.txt
-COPY server/__init__.py server/app.py server/auth.py server/client_updates.py server/core.py server/deployment.py server/manage.py ./server/
+COPY server/__init__.py server/app.py server/auth.py server/client_updates.py server/core.py server/deployment.py server/manage.py server/restaurant.py server/menu_images.py ./server/
 COPY lib/mesa/personality.json ./server/personality.json
 COPY lib/mesa/catalog.json ./server/catalog.json
 COPY lib/mesa/drink-options.json ./server/drink_options.json

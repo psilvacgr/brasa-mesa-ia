@@ -113,8 +113,15 @@ class SignedReleaseTests(PathsCase):
                             'generation': str(self.paths.root / 'generations' / 'fixture')}
         self.instance.save_state(state)
         with mock.patch.object(self.instance, 'run') as run, contextlib.redirect_stdout(io.StringIO()):
-            self.instance.auto_update(True)
+            with mock.patch.object(manager.sys.stdin, 'isatty', return_value=False):
+                with self.assertRaisesRegex(manager.Failure, 'HH:MM'):
+                    self.instance.auto_update(True)
+            with self.assertRaisesRegex(manager.Failure, 'HH:MM'):
+                self.instance.auto_update(True, '29:67')
+            self.instance.auto_update(True, '02:45')
+            unit = self.paths.units / (manager.TIMER + '.d') / '30-restaurant-window.conf'
+            self.assertIn('OnCalendar=*-*-* 02:45:00', unit.read_text())
             self.assertTrue(self.instance.read_state()['signed_updates_opt_in'])
             self.instance.auto_update(False)
             self.assertFalse(self.instance.read_state()['signed_updates_opt_in'])
-            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_count, 4)

@@ -30,7 +30,8 @@ O backend usa um processo Uvicorn e o volume `brasa_data`. Não use `docker comp
 Para redefinir a senha, use o terminal do servidor:
 
 ```bash
-docker compose exec app python -m server.manage admin reset-password --username admin
+read -r -p 'Login do administrador: ' login
+docker compose exec app python -m server.manage admin reset-password --username "$login"
 ```
 
 A senha é solicitada de forma interativa. Para substituir um totem, revogue o dispositivo antigo no painel e gere um código de pareamento novo. Não copie a credencial de um dispositivo para outro.
@@ -44,6 +45,8 @@ bash deploy/backup.sh
 ```
 
 O arquivo exportado fica em `backups/`, com permissão restrita e nome contendo horário UTC. Faça uma cópia protegida fora desse servidor. Backups contêm dados operacionais e autenticação; não devem ser enviados ao GitHub nem ao pacote do Raspberry.
+
+Guarde também o [perfil do restaurante e suas fotos](PERFIL_DO_RESTAURANTE.md). O backup SQLite cobre o banco.
 
 Também é possível criar um snapshot manual dentro do volume:
 
@@ -108,4 +111,4 @@ Em produção, faça a atualização a partir de uma revisão aprovada, sem alte
 
 Reutilize a imagem da revisão anterior, sem reconstruí-la por cima. Se houve mudança no formato dos dados, só faça a reversão junto com um snapshot compatível e com a aplicação parada. Alterações novas de dados feitas depois do snapshot não aparecerão em uma restauração antiga; registre essa decisão antes da recuperação.
 
-Não remova o Site antigo do ChatGPT durante essa fase. A volta ao Site antigo não transfere automaticamente pedidos criados no servidor Linux.
+No retorno, confira o volume e a revisão da aplicação antes de reabrir o atendimento.

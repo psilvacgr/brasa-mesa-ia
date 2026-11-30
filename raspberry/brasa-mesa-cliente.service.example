@@ -10,7 +10,7 @@ WorkingDirectory=/opt/brasa-mesa-ia/raspberry
 ExecStart=/opt/brasa-mesa-ia/raspberry/.venv/bin/python /opt/brasa-mesa-ia/raspberry/client.py serve
 Environment=PYTHONUNBUFFERED=1
 # Só preencha após confirmar quais pinos a tela utiliza.
-# Environment=GPIO_PIN=26
+# Informe o número BCM escolhido em um override local.
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

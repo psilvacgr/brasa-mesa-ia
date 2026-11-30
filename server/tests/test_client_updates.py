@@ -22,7 +22,7 @@ def client_sources(tmp_path):
     (web / 'assets').mkdir(parents=True)
     for name in CLIENT_FILES:
         (client / name).write_text('test client file: ' + name)
-    (client / 'config.example.json').write_text('{"server_url":"https://brasa.example.com","gpio_pin":null}')
+    (client / 'config.example.json').write_text('{"server_url":"","gpio_pin":null}')
     (web / 'LICENSE.txt').write_bytes((Path(__file__).resolve().parents[2] / 'LICENSE').read_bytes())
     (web / 'TAILWIND-LICENSE.txt').write_text('Example stylesheet license')
     (web / 'THIRD-PARTY-NOTICES.md').write_text('Example dependency license')

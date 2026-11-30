@@ -21,7 +21,9 @@ def app(tmp_path, monkeypatch):
     web = tmp_path / 'web'
     web.mkdir()
     (web / 'index.html').write_text('<h1>Brasa</h1>')
-    return server.create_app(tmp_path / 'mesa.sqlite3', ROOT / 'catalog.json', web)
+    application = server.create_app(tmp_path / 'mesa.sqlite3', ROOT / 'catalog.json', web)
+    application.state.store.update_settings({'restaurant_name': 'Restaurante de teste', 'assistant_name': 'Bia'})
+    return application
 
 
 @pytest.fixture

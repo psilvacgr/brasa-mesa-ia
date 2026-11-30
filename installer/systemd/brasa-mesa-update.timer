@@ -2,7 +2,8 @@
 Description=Verificação diária de atualização do Brasa Mesa IA
 
 [Timer]
-OnCalendar=*-*-* 04:00:00 America/Cuiaba
+# No boot trigger. The operator supplies OnCalendar via a local drop-in.
+OnBootSec=infinity
 RandomizedDelaySec=15m
 AccuracySec=1m
 Persistent=false

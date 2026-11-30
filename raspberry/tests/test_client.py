@@ -573,3 +573,39 @@ def test_actual_central_pairing_proxy_scope_and_revocation_integrate(tmp_path, m
         central.state.auth.revoke_device(credentials['device_id'])
         response = client.get('/api/bootstrap')
         assert response.status_code == 401 and response.json()['code'] == 'DEVICE_REVOKED'
+
+
+def test_kiosk_serves_paired_menu_photo_only_from_its_server(config_file):
+    photo = b'\xff\xd8\xff' + b'photo'
+    def upstream(request):
+        return httpx.Response(200, content=photo, headers={'content-type': 'image/jpeg'})
+    app, requests = fixture(config_file, upstream)
+    with TestClient(app, base_url='http://localhost:8080') as client:
+        result = client.get('/menu-images/risoto.jpg')
+        assert result.status_code == 200 and result.content == photo
+        assert result.headers['content-type'] == 'image/jpeg'
+        assert client.get('/menu-images/notes.txt').status_code == 404
+    assert len(requests) == 1
+    assert str(requests[0].url) == 'https://restaurant.example/menu-images/risoto.jpg'
+    assert requests[0].headers['Authorization'] == 'Bearer ' + TOKEN
+
+
+def test_kiosk_photo_redirect_is_not_forwarded(config_file):
+    app, received = fixture(config_file, lambda req: httpx.Response(302, headers={'location': 'https://other.example'}))
+    with TestClient(app, base_url='http://localhost:8080') as client:
+        assert client.get('/menu-images/cafe.png').status_code == 502
+        assert len(received) == 1
+
+
+def test_pairing_again_preserves_user_selected_gpio(config_file):
+    previous = module.load_config(config_file)
+    module.save_config(config_file, {**previous, 'gpio_pin': 17})
+    def pair(request):
+        return httpx.Response(200, json={'device_id': 'next', 'table': 'Varanda A', 'device_token': 'x' * 48})
+    asyncio.run(module.pair_device('https://cafe.example', 'AAA-BBB', config_file, transport=httpx.MockTransport(pair)))
+    new = module.load_config(config_file)
+    assert new['gpio_pin'] == 17 and new['table'] == 'Varanda A'
+    assert new['device_token'] != previous['device_token']
+    config_file.write_text('incomplete previous pairing')
+    asyncio.run(module.pair_device('https://cafe.example', 'AAA-BBB', config_file, transport=httpx.MockTransport(pair)))
+    assert module.load_config(config_file)['gpio_pin'] is None

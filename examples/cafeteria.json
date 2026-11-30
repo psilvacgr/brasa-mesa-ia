@@ -1,0 +1,24 @@
+{
+  "settings": {
+    "restaurant_name": "Cafeteria de exemplo",
+    "assistant_name": "Lia"
+  },
+  "products": [
+    {
+      "id": "espresso",
+      "name": "Café espresso",
+      "category": "Cafés",
+      "price_cents": 800,
+      "aliases": ["expresso"],
+      "preparation_options": [{"id": "descafeinado", "label": "Descafeinado"}]
+    },
+    {
+      "id": "tapioca",
+      "name": "Tapioca de queijo e tomate",
+      "category": "Da chapa",
+      "price_cents": 1800,
+      "ingredients": ["Goma de tapioca", "Queijo", "Tomate"],
+      "allow_ingredient_removal": true
+    }
+  ]
+}

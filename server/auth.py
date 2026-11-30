@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from .core import APIError
+from .core import APIError, table_identifier
 
 LOGIN_SECONDS = 8 * 3600
 PAIR_SECONDS = 10 * 60
@@ -75,15 +75,6 @@ def _verify_password(password, stored):
         decoded_salt, expected = _DUMMY_SALT, bytes(32)
     actual = _derive(candidate, decoded_salt)
     return hmac.compare_digest(actual, expected)
-
-
-def _table(value):
-    if isinstance(value, bool) or not isinstance(value, (int, str)) or not re.fullmatch(r'[0-9]{1,3}', str(value)):
-        raise APIError(400, 'Informe uma mesa de 1 a 999.', 'INVALID_TABLE')
-    number = int(value)
-    if not 1 <= number <= 999:
-        raise APIError(400, 'Informe uma mesa de 1 a 999.', 'INVALID_TABLE')
-    return str(number).zfill(2)
 
 
 def _name(value):
@@ -231,7 +222,7 @@ class AuthStore:
                 db.execute('DELETE FROM auth_sessions WHERE token_hash=?', (_digest(rawcookie),))
 
     def create_pair_code(self, name, table):
-        name, table = _name(name), _table(table)
+        name, table = _name(name), table_identifier(table)
         stamp = int(time.time())
         compact = ''.join(secrets.choice(_PAIR_ALPHABET) for _ in range(12))
         code = '-'.join(compact[i:i + 4] for i in range(0, 12, 4))
