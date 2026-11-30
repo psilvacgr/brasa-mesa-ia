@@ -196,3 +196,109 @@ def test_distributed_cafe_profile_uses_generic_preparation_options(tmp_path):
     raw['products'][1]['preparation_options'] = []
     with pytest.raises(ValueError, match='um campo'):
         validate_profile(raw)
+
+
+def test_guided_preparation_uses_whole_labels_including_negatives_and_conjunctions(tmp_path):
+    store = core.Store(tmp_path / 'cafe.db')
+    profile = menu()
+    tea = profile['products'][1]
+    tea.update(ingredients=['Açúcar'], drink_options=[
+        {'id': 'unsweetened', 'label': 'Sem açúcar'},
+        {'id': 'spices', 'label': 'Mel e canela'},
+        {'id': 'milk', 'label': 'Com leite'},
+    ])
+    store.import_restaurant(validate_profile(profile))
+    sid = store.new_session('B1')['id']
+    core.demo_chat(store, sid, 'Chá do dia')
+    followup = core.demo_chat(store, sid, 'Sem açúcar')['session']['cart'][0]
+    assert followup['options_confirmed'] and followup['options'] == ['unsweetened']
+    assert not followup['removed_ingredients']
+    inline = core.demo_chat(store, sid, 'Chá do dia com leite e mel e canela e sem açúcar')['session']['cart'][1]
+    assert inline['options_confirmed'] and inline['options'] == ['unsweetened', 'spices', 'milk']
+    assert not inline['removed_ingredients']
+    core.demo_chat(store, sid, 'revisar pedido')
+    kitchen = core.demo_chat(store, sid, 'sim')['order']['items']
+    assert [line['option_labels'] for line in kitchen] == [
+        ['Sem açúcar'], ['Sem açúcar', 'Mel e canela', 'Com leite']]
+
+
+@pytest.mark.parametrize('text,quantity', [
+    ('tapioca de queijo e tomate sem tomate e café espresso', 1),
+    ('quero tapioca de queijo e tomate sem tomate e dois expressos', 2),
+    ('tapioca de queijo e tomate sem tomate, café espresso', 1),
+])
+def test_cafeteria_combined_order_scopes_removal_and_preparation(tmp_path, text, quantity):
+    from pathlib import Path
+    profile = read_profile(Path(__file__).resolve().parents[2] / 'examples/cafeteria.json')
+    profile['products'][0]['aliases'].append('expressos')
+    store = core.Store(tmp_path / 'db')
+    store.import_restaurant(profile)
+    sid = store.new_session('B1')['id']
+    entered = core.demo_chat(store, sid, text)['session']['cart']
+    assert [line['product_id'] for line in entered] == ['tapioca', 'espresso']
+    assert entered[0]['removed_ingredients'] == ['Tomate']
+    assert entered[1]['quantity'] == quantity and not entered[1]['removed_ingredients']
+    assert not entered[1]['options_confirmed']
+    core.demo_chat(store, sid, 'Descafeinado')
+    core.demo_chat(store, sid, 'revisar pedido')
+    order = core.demo_chat(store, sid, 'sim')['order']
+    assert order['items'][1]['option_labels'] == ['Descafeinado']
+    assert order['total_cents'] == 1800 + 800 * quantity
+
+
+def test_ambiguous_exclusion_does_not_create_partial_order(tmp_path):
+    profile = menu()
+    profile['products'][1]['aliases'] = ['Abóbora']
+    store = core.Store(tmp_path / 'db')
+    store.import_restaurant(validate_profile(profile))
+    session = store.new_session('B1')
+    result = core.demo_chat(store, session['id'], 'Ravióli sem manjericão e abóbora')
+    assert 'ingrediente ou pedir outro produto' in result['message']
+    assert store.session(session['id']) == session
+
+
+def test_invalid_last_item_leaves_the_entire_draft_unchanged(tmp_path):
+    profile = menu()
+    profile['products'][1]['available'] = False
+    store = core.Store(tmp_path / 'db')
+    store.import_restaurant(validate_profile(profile))
+    session = store.new_session('B1')
+    with pytest.raises(core.APIError, match='esgotado'):
+        core.demo_chat(store, session['id'], 'Ravióli sem manjericão e Chá do dia')
+    assert store.session(session['id']) == session
+
+
+@pytest.mark.parametrize('reply,option,removed', [
+    ('sem tomate e bem passado', 'well-done', 'Tomate'),
+    ('bem passado e sem tomate', 'well-done', 'Tomate'),
+    ('sem açúcar e sem canela', 'unsweetened', 'Canela'),
+])
+@pytest.mark.parametrize('inline', [True, False])
+def test_guided_preparation_and_removal_reach_the_same_kitchen_line(tmp_path, reply, option, removed, inline):
+    store = core.Store(tmp_path / 'db')
+    profile = menu()
+    dish = profile['products'][0]
+    dish.update(ingredients=['Tomate', 'Canela', 'Açúcar'], preparation_options=[
+        {'id': 'well-done', 'label': 'Bem passado'}, {'id': 'unsweetened', 'label': 'Sem açúcar'}])
+    store.import_restaurant(validate_profile(profile))
+    sid = store.new_session('B1')['id']
+    if inline:
+        core.demo_chat(store, sid, 'Ravióli ' + reply)
+    else:
+        core.demo_chat(store, sid, 'Ravióli')
+        core.demo_chat(store, sid, reply)
+    core.demo_chat(store, sid, 'revisar pedido')
+    line, = core.demo_chat(store, sid, 'sim')['order']['items']
+    assert line['removed_ingredients'] == [removed] and line['options'] == [option]
+
+
+@pytest.mark.parametrize('phrase', ['pode ser com hortelã', 'quero com hortelã'])
+def test_guided_positive_choice_preserves_common_phrasing(tmp_path, phrase):
+    store = core.Store(tmp_path / 'db')
+    store.import_restaurant(validate_profile(menu()))
+    sid = store.new_session('B1')['id']
+    core.demo_chat(store, sid, 'Chá do dia')
+    declined = core.demo_chat(store, sid, 'não quero com hortelã')['session']['cart'][0]
+    assert not declined['options_confirmed'] and not declined['options']
+    line = core.demo_chat(store, sid, phrase)['session']['cart'][0]
+    assert line['options_confirmed'] and line['options'] == ['hortela']

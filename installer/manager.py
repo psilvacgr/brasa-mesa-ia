@@ -28,6 +28,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -42,6 +43,9 @@ SAFE_IMAGE = re.compile(r'^brasa-mesa-ia:(?:[0-9a-f]{40}|adopted-[0-9A-Za-z-]+)$
 RUNTIME_FILES = ('compose.yaml', 'compose.ip.yaml', 'deploy/Caddyfile.ip')
 DOMAIN_FILES = ('compose.yaml', 'compose.https.yaml', 'deploy/Caddyfile')
 TIMER = 'brasa-mesa-update.timer'
+VOLUME_OWNER = 'com.brasa.install-id'
+PROJECT_VOLUMES = {f'{PROJECT}_{name}' for name in (
+    'brasa_data', 'caddy_data', 'caddy_config', 'caddy_ip_data', 'caddy_ip_config')}
 
 
 class Failure(Exception):
@@ -347,7 +351,7 @@ class Manager:
                 raise Failure('O commit não contém todos os arquivos de implantação esperados.')
         return revision, release
 
-    def import_environment(self, source, origin, *, fallback=None):
+    def import_environment(self, source, origin, *, release, state):
         values = proxy_settings(origin)
         url = values['PUBLIC_BASE_URL']
         host_key = 'BRASA_DOMAIN' if values['BRASA_DOMAIN'] else 'BRASA_IP'
@@ -357,17 +361,14 @@ class Manager:
                 raise Failure('O arquivo de configuração não pode ser link simbólico.')
             original = self.paths.env.read_bytes()
         else:
-            imported = source / '.env'
-            if imported.is_symlink():
+            imported = source / '.env' if source is not None else None
+            if imported is not None and imported.is_symlink():
                 raise Failure('O .env a importar não pode ser link simbólico.')
-            existing = imported.is_file()
-            template = imported if existing else source / '.env.example'
-            if not template.exists() and not template.is_symlink() and fallback is not None:
-                template = fallback / '.env.example'
+            existing = imported is not None and imported.is_file()
+            template = imported if existing else release / '.env.example'
             if not template.is_file() or template.is_symlink():
-                raise Failure('Não foi encontrado .env ou .env.example na instalação indicada.')
+                raise Failure('Não foi encontrado o modelo .env.example da versão assinada.')
             original = template.read_bytes()
-        private_write(self.paths.config / 'backups' / f'server-before-install-{stamp()}.env', original)
         original_text = original.decode('utf-8')
         if existing:
             configured_url = env_value(original_text, 'PUBLIC_BASE_URL').rstrip('/')
@@ -385,6 +386,13 @@ class Manager:
                 if not re.fullmatch(r'sk-[A-Za-z0-9_-]{16,500}', key):
                     raise Failure('Formato de chave inválido; configure depois no arquivo protegido do servidor.')
                 text = patch_env(text, {'OPENAI_API_KEY': key})
+        # Bind retries to the operator's choice before writing configuration or
+        # creating volumes that a subsequent fresh install would otherwise claim.
+        if source is None and 'volume_owner' not in state:
+            state['volume_owner'] = uuid.uuid4().hex
+        state['initial_install'] = self.install_request(source, url)
+        self.save_state(state)
+        private_write(self.paths.config / 'backups' / f'server-before-install-{stamp()}.env', original)
         private_write(self.paths.env, text)
         return original
 
@@ -392,6 +400,54 @@ class Manager:
         result = self.docker('ps', '-a', '-q', '--filter', f'label=com.docker.compose.project={PROJECT}')
         ids = result.stdout.split()
         return json.loads(self.docker('inspect', *ids).stdout) if ids else []
+
+    @staticmethod
+    def install_request(source, origin):
+        return {'adopt': str(source) if source is not None else None, 'origin': origin}
+
+    def check_install(self, source, origin, state):
+        if source is not None and not source.is_dir():
+            raise Failure('Informe uma pasta existente em --adopt.')
+        if state.get('installation_complete'):
+            if source is None:
+                raise Failure('Este servidor já tem uma instalação gerenciada. Consulte brasa status ou use brasa update.')
+            return
+        pending = state.get('initial_install')
+        if pending and pending != self.install_request(source, origin):
+            raise Failure('Retome a instalação inicial com a mesma origem e a mesma opção de adoção.')
+        if source is None:
+            if not pending and (state.get('current') or self.paths.env.exists() or self.paths.env.is_symlink()):
+                raise Failure('Configuração Brasa existente. Para adotar seus dados, informe a pasta em --adopt.')
+            self.check_fresh_volumes(state)
+        for container in self.containers():
+            self.check_container_source(container, source, state)
+
+    def check_fresh_volumes(self, state):
+        # Docker keeps private data and Caddy keys after all containers are gone.
+        names = self.docker('volume', 'ls', '--format', '{{.Name}}').stdout.splitlines()
+        existing = PROJECT_VOLUMES.intersection(names)
+        if existing and state.get('volume_owner'):
+            label = f'label={VOLUME_OWNER}={state["volume_owner"]}'
+            owned = self.docker('volume', 'ls', '--filter', label, '--format', '{{.Name}}').stdout.splitlines()
+            existing.difference_update(owned)
+        if existing:
+            raise Failure('Volume de dados ou de certificados Brasa existente. Para adotá-lo, informe a pasta em --adopt.')
+
+    def check_container_source(self, container, source, state):
+        labels = container.get('Config', {}).get('Labels') or {}
+        working_dir = labels.get('com.docker.compose.project.working_dir')
+        if working_dir and Path(working_dir).is_absolute():
+            project_dir = Path(working_dir).resolve()
+            if project_dir == source:
+                return
+            # A retry may encounter stopped containers from its own generation.
+            if ((state.get('initial_install') or state.get('current'))
+                    and project_dir.parent == (self.paths.root / 'generations').resolve()
+                    and (project_dir / 'compose.installer.json').is_file()):
+                return
+        if source is None:
+            raise Failure('Contêiner Brasa existente. Para adotar a instalação, informe a pasta em --adopt.')
+        raise Failure('O contêiner Brasa existente não corresponde à pasta indicada em --adopt.')
 
     def ensure_network(self, state):
         """Reserve only the project's proxy address; Docker chooses the subnet."""
@@ -479,6 +535,10 @@ class Manager:
             private_write(directory / name, candidate.read_bytes())
         override = {'services': {'app': {'image': image}},
                     'volumes': {'brasa_data': {'external': True, 'name': state['volume']}}}
+        if state.get('volume_owner'):
+            for suffix in ('data', 'config'):
+                volume = f'{proxy_service(directory)}_{suffix}'
+                override['volumes'][volume] = {'external': True, 'name': f'{PROJECT}_{volume}'}
         if state.get('proxy_ip'):
             override['networks'] = {'default': {'external': True, 'name': state['network']}}
             override['services'][proxy_service(directory)] = {'networks': {'default': {'ipv4_address': state['proxy_ip']}}}
@@ -499,6 +559,8 @@ class Manager:
 
     def inspect_adoption(self, source, release, state):
         containers = self.containers()
+        for container in containers:
+            self.check_container_source(container, source, state)
         services = {item['Config']['Labels'].get('com.docker.compose.service'): item for item in containers}
         files = runtime_files(env_value(self.paths.env.read_text(), 'PUBLIC_BASE_URL'))
         proxy = 'caddy_ip' if files == RUNTIME_FILES else 'caddy'
@@ -638,7 +700,17 @@ class Manager:
         return image
 
     def initialize_volume(self, image, state):
-        self.docker('volume', 'create', state['volume'])
+        if state.get('volume_owner'):
+            config = proxy_settings(env_value(self.paths.env.read_text(), 'PUBLIC_BASE_URL'))
+            proxy = 'caddy_ip' if config['BRASA_IP'] else 'caddy'
+            volumes = [state['volume'], f'{PROJECT}_{proxy}_data', f'{PROJECT}_{proxy}_config']
+            for volume in volumes:
+                self.docker('volume', 'create', '--label', f'{VOLUME_OWNER}={state["volume_owner"]}', volume)
+            # create is idempotent on name collisions. Verify actual ownership
+            # before running the data initializer or allowing Compose to mount keys.
+            self.check_fresh_volumes(state)
+        else:
+            self.docker('volume', 'create', state['volume'])
         self.docker('run', '--rm', '--network', 'none', '--read-only', '--user', '0:0',
                     '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--cap-add', 'FOWNER', '--cap-add', 'DAC_OVERRIDE',
                     '--security-opt', 'no-new-privileges:true', '--mount', f'type=volume,source={state["volume"]},target=/data',
@@ -797,6 +869,8 @@ class Manager:
         if previous:
             previous['database_snapshot'] = journal['snapshot']
             previous.pop('preserve_adopted_environment', None)
+        if initial:
+            state.pop('initial_install', None)
         state.update(current=candidate, previous=previous, last_backup=journal['snapshot'],
                      traffic_pending=True, installation_complete=True)
         if SHA.fullmatch(candidate['revision']):
@@ -845,10 +919,9 @@ class Manager:
     def install(self, source, origin, *, allow_busy=False, profile=None):
         origin, _ = public_origin(origin)
         self.prepare()
-        source = source.resolve()
-        if source.exists() and not source.is_dir():
-            raise Failure('O caminho de adoção precisa ser uma pasta ou um destino ainda não existente.')
+        source = source.resolve() if source is not None else None
         state = self.read_state()
+        self.check_install(source, origin, state)
         self.recover_pending(state)
         if state.get('installation_complete'):
             if profile is not None:
@@ -865,10 +938,12 @@ class Manager:
         for name in runtime_files(origin):
             if not (release / name).is_file() or (release / name).is_symlink():
                 raise Failure('A versão assinada não inclui o proxy para a origem informada.')
-        original_environment = self.import_environment(source, origin, fallback=release)
+        original_environment = self.import_environment(source, origin, release=release, state=state)
         prior_state = copy.deepcopy(state)
         candidate_environment = self.ensure_network(state)
-        old = state.get('current') or self.inspect_adoption(source, release, state)
+        old = state.get('current')
+        if not old and source is not None:
+            old = self.inspect_adoption(source, release, state)
         if old and not state.get('current'):
             # Preserve the imported configuration from before origin changes.
             old_text = patch_env(original_environment.decode('utf-8'), proxy_settings(origin))
@@ -900,7 +975,7 @@ class Manager:
         self.recover_pending(state)
         old = state.get('current')
         if not old:
-            raise Failure('Execute primeiro sudo brasa install --adopt CAMINHO.')
+            raise Failure('Execute primeiro sudo brasa install --public-url ORIGEM.')
         revision, release = self.fetch_release(state, accept_history_change)
         applied_environment = Path(old['generation'], 'server.env.snapshot').read_bytes()
         edited_environment = self.paths.env.read_bytes()
@@ -1021,8 +1096,10 @@ def main(argv=None):
     check_origin = commands.add_parser('check-origin', help='Valida a origem HTTPS sem acessar a rede.')
     check_origin.add_argument('url')
     install = commands.add_parser('install')
-    install.add_argument('--adopt', type=Path, default=Path.cwd())
-    install.add_argument('--public-url', required=True)
+    preflight = commands.add_parser('check-install', help='Confere os recursos locais antes de instalar o gerenciador.')
+    for action in (install, preflight):
+        action.add_argument('--adopt', type=Path)
+        action.add_argument('--public-url', required=True)
     install.add_argument('--allow-busy', action='store_true')
     install.add_argument('--restaurant-profile', type=Path)
     restaurant = commands.add_parser('restaurant', help='Importa um perfil local do restaurante durante uma janela tranquila.')
@@ -1049,6 +1126,11 @@ def main(argv=None):
         parser.exit(1, 'Execute este comando com sudo ou em um terminal root.\n')
     manager = Manager()
     try:
+        if args.command == 'check-install':
+            # Called while the shell bootstrap holds the shared operation lock.
+            source = args.adopt.resolve() if args.adopt is not None else None
+            manager.check_install(source, public_origin(args.public_url)[0], manager.read_state())
+            return 0
         with operation_lock(manager.paths.lock):
             if args.command == 'install':
                 manager.install(args.adopt, args.public_url, allow_busy=args.allow_busy, profile=args.restaurant_profile)

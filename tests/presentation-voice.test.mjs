@@ -93,7 +93,7 @@ test('presentation tool output precedes a tagged audio response with tools disab
   assert.deepEqual(f.actions, [{ name: 'present_products', args: { product_ids: ['classic'], source: 'voice' } }]);
   const outputIndex = f.sent.findIndex(e => e.type === 'conversation.item.create' && e.item.type === 'function_call_output');
   assert.ok(outputIndex >= 0);
-  assert.deepEqual(JSON.parse(f.sent[outputIndex].item.output), result());
+  assert.deepEqual(JSON.parse(f.sent[outputIndex].item.output), { presentation: { id: 'p1', step_count: steps.length } });
   assert.ok(f.sent.indexOf(request) > outputIndex);
   assert.equal(presentationRequests(f).length, 1);
   assert.equal(request.response.tool_choice, 'none');
@@ -115,6 +115,83 @@ test('only playback start for the correctly tagged response exposes a presentati
   start(f, id);
   assert.deepEqual(visualFields(visibleFrames(f).at(-1)), visualFields(steps[0]));
   assert.equal(f.client.state, 'speaking');
+});
+
+function ingredientPlan(counts) {
+  return counts.flatMap((count, product) => {
+    const product_id = `prato-${product}`;
+    return [
+      { product_id, view: 'photo', ingredient_index: null, narration: `Prato ${product}.` },
+      ...Array.from({ length: count }, (_, ingredient_index) => ({
+        product_id, view: 'layers', ingredient_index, narration: `Ingrediente ${ingredient_index}.`,
+      })),
+    ];
+  });
+}
+
+test('the largest catalog presentation plays all 810 segments with a bounded tool receipt', async t => {
+  const frames = ingredientPlan(Array(10).fill(80));
+  const message = frames.map(frame => frame.narration).join(' ');
+  const f = fixture(async () => ({ session: { cart: [] }, message, presentation: { id: 'menu', steps: frames } }));
+  t.after(() => f.client.stop());
+  completedTool(f, 'present_products', { product_ids: frames.filter(frame => frame.view === 'photo').map(frame => frame.product_id), mode: 'ingredients' });
+  await f.client.toolQueue;
+  const output = f.sent.find(e => e.item?.type === 'function_call_output').item.output;
+  assert.deepEqual(JSON.parse(output), { presentation: { id: 'menu', step_count: 810 } });
+  for (const [index, frame] of frames.entries()) {
+    const request = f.sent.at(-1);
+    assert.equal(request.response.metadata.mesa_presentation_step, String(index));
+    const id = bind(f, request, `seg-${index}`);
+    start(f, id);
+    assert.deepEqual(f.frames.at(-1), frame);
+    finish(f, id);
+  }
+  assert.equal(f.frames.at(-1), null);
+  assert.equal(f.client.state, 'listening');
+});
+
+test('a photo description with 1000 Unicode characters is valid', async t => {
+  const frame = { ...steps[0], narration: `Prato. ${'🍲'.repeat(1000)}. R$ 10,00.` };
+  const f = fixture(async () => ({ presentation: { id: 'menu', steps: [frame] } }));
+  t.after(() => f.client.stop());
+  const request = await prepare(f);
+  assert.ok(request.response.instructions.includes(frame.narration));
+});
+
+test('batched tool calls share a bounded queue and keep the accepted steps on overflow', async t => {
+  const plans = [ingredientPlan(Array(9).fill(80)), ingredientPlan([80]), ingredientPlan([0])];
+  const f = fixture(async () => ({ presentation: { id: 'menu', steps: plans.shift() } }));
+  t.after(() => f.client.stop());
+  const calls = plans.map((_, index) => ({ type: 'function_call', call_id: String(index), name: 'present_products', arguments: '{}' }));
+  event(f, { type: 'response.created', response: { id: 'batch' } });
+  event(f, { type: 'response.done', response: { id: 'batch', status: 'completed', output: calls } });
+  await f.client.toolQueue;
+  const outputs = f.sent.filter(e => e.item?.type === 'function_call_output').map(e => JSON.parse(e.item.output));
+  assert.equal(outputs[0].presentation.step_count, 729);
+  assert.equal(outputs[1].presentation.step_count, 81);
+  assert.match(outputs[2].error, /menos produtos/);
+  assert.equal(f.client.presentation.plan.steps.length, 810);
+  assert.equal(presentationRequests(f).length, 1);
+});
+
+test('invalid plans and server errors stay visible to the tool without starting narration', async t => {
+  const invalidPlans = [
+    ingredientPlan([81]), ingredientPlan(Array(11).fill(0)),
+    [...ingredientPlan(Array(10).fill(80)), steps[0]], [{ ...steps[0], narration: 'x'.repeat(1201) }],
+  ];
+  for (const invalid of invalidPlans) {
+    const f = fixture(async () => ({ presentation: { id: 'bad', steps: invalid } }));
+    t.after(() => f.client.stop());
+    await prepare(f);
+    assert.equal(presentationRequests(f).length, 0);
+    assert.match(JSON.parse(f.sent.find(e => e.item?.type === 'function_call_output').item.output).error, /apresentação válida/);
+  }
+  const error = { error: 'Produto indisponível.' };
+  const f = fixture(async () => error);
+  t.after(() => f.client.stop());
+  await prepare(f);
+  assert.equal(presentationRequests(f).length, 0);
+  assert.deepEqual(JSON.parse(f.sent.find(e => e.item?.type === 'function_call_output').item.output), error);
 });
 
 test('missing or mismatched presentation metadata cannot bind a response to a frame', async t => {

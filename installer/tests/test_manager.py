@@ -386,10 +386,10 @@ class EnvironmentImportTests(PathsCase):
         self.template = b'# fallback template\nPUBLIC_BASE_URL=https://old.example\nOPENAI_API_KEY=\nMESA_DEVELOPMENT=1\n'
         (self.release / '.env.example').write_bytes(self.template)
 
-    def import_without_prompt(self):
+    def import_without_prompt(self, *, adopting=True):
         with mock.patch.object(manager.sys.stdin, 'isatty', return_value=False):
             with mock.patch.object(manager.getpass, 'getpass', side_effect=AssertionError('A noninteractive install must never prompt.')):
-                return self.instance.import_environment(self.source, TEST_URL, fallback=self.release)
+                return self.instance.import_environment(self.source if adopting else None, TEST_URL, release=self.release, state=self.instance.read_state())
 
     def assert_preserved_private_backup(self, original):
         backups = list((self.paths.config / 'backups').glob('server-before-install-*.env'))
@@ -398,16 +398,25 @@ class EnvironmentImportTests(PathsCase):
         self.assertEqual(backups[0].stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.paths.env.stat().st_mode & 0o777, 0o600)
 
-    def test_fresh_install_uses_release_template_without_source_directory_or_api_prompt(self):
-        self.assertFalse(self.source.exists())
-        original = self.import_without_prompt()
+    def test_fresh_install_ignores_working_directory_and_uses_only_the_release_template(self):
+        self.source.mkdir()
+        (self.source / '.env').write_text('OPENAI_TEXT_MODEL=another-restaurant\n')
+        (self.source / '.env.example').write_text('OPENAI_TEXT_MODEL=local-template\n')
+        # An unrelated checkout may even have a local env alongside the signed template.
+        (self.release / '.env').write_text('OPENAI_TEXT_MODEL=release-local\n')
+        previous = os.getcwd()
+        try:
+            os.chdir(self.source)
+            original = self.import_without_prompt(adopting=False)
+        finally:
+            os.chdir(previous)
         self.assertEqual(original, self.template)
         configured = self.paths.env.read_text()
         self.assertEqual(manager.env_value(configured, 'PUBLIC_BASE_URL'), TEST_URL)
         self.assertEqual(manager.env_value(configured, 'MESA_DEVELOPMENT'), '0')
         self.assertEqual(manager.env_value(configured, 'MESA_DB_PATH'), '/data/mesa.sqlite3')
         self.assertEqual(manager.env_value(configured, 'OPENAI_API_KEY'), '')
-        self.assertFalse(self.source.exists())
+        self.assertEqual(manager.env_value(configured, 'OPENAI_TEXT_MODEL'), '')
         self.assert_preserved_private_backup(original)
 
     def test_domain_generation_preserves_contact_selects_correct_proxy_and_uses_configured_port(self):
@@ -415,7 +424,7 @@ class EnvironmentImportTests(PathsCase):
         (self.source / '.env').write_text('ACME_EMAIL=owner@example.invalid\n')
         origin = 'https://mesa.example:9543'
         with mock.patch.object(manager.sys.stdin, 'isatty', return_value=False):
-            self.instance.import_environment(self.source, origin, fallback=self.release)
+            self.instance.import_environment(self.source, origin, release=self.release, state=self.instance.read_state())
         cfg = self.paths.env.read_text()
         self.assertEqual(manager.validate_environment(cfg), origin)
         (self.release / 'deploy').mkdir()
@@ -493,6 +502,106 @@ class EnvironmentImportTests(PathsCase):
         self.assertIn('OPENAI_API_KEY=SOURCE_KEY_SENTINEL\n', self.paths.env.read_text())
         self.assertIn('PRIORITY=source\n', self.paths.env.read_text())
         self.assert_preserved_private_backup(original)
+
+
+class InstallationModeTests(PathsCase):
+    def setUp(self):
+        super().setUp()
+        self.source = self.base / 'adopt'
+        self.source.mkdir()
+        self.instance = manager.Manager(self.paths)
+        self.instance.prepare()
+        self.instance.containers = mock.Mock(return_value=[])
+        self.instance.docker = mock.Mock(return_value=subprocess.CompletedProcess([], 0, '', ''))
+        self.instance.fetch_release = mock.Mock(side_effect=AssertionError('Must stop before fetching.'))
+
+    def test_cli_requires_an_explicit_adoption_directory(self):
+        with (mock.patch.object(manager, 'Manager', return_value=self.instance),
+              mock.patch.object(manager.os, 'geteuid', return_value=0),
+              mock.patch.object(self.instance, 'install') as install):
+            for options, expected in (([], None), (['--adopt', str(self.source)], self.source)):
+                self.assertEqual(manager.main(['install', '--public-url', TEST_URL, *options]), 0)
+                self.assertEqual(install.call_args.args, (expected, TEST_URL))
+
+    def test_fresh_install_stops_before_reading_a_legacy_data_or_certificate_volume(self):
+        for name in ('brasa_data', 'caddy_config', 'caddy_data', 'caddy_ip_config', 'caddy_ip_data'):
+            with self.subTest(name=name):
+                self.instance.docker.return_value.stdout = f'{manager.PROJECT}_{name}\n'
+                with self.assertRaisesRegex(manager.Failure, '--adopt'):
+                    self.instance.install(None, TEST_URL)
+        self.assertTrue(all(call.args == ('volume', 'ls', '--format', '{{.Name}}')
+                            for call in self.instance.docker.call_args_list))
+        self.assertFalse(self.paths.state.exists())
+        self.assertFalse(self.paths.env.exists())
+
+    def test_untracked_managed_env_is_preserved_and_explicit_adoption_is_required(self):
+        original = b'OPENAI_TEXT_MODEL=previous-test-model\n'
+        manager.private_write(self.paths.env, original)
+        with self.assertRaisesRegex(manager.Failure, '--adopt'):
+            self.instance.install(None, TEST_URL)
+        self.assertEqual(self.paths.env.read_bytes(), original)
+        self.instance.docker.assert_not_called()
+        self.instance.fetch_release.assert_not_called()
+
+    def test_existing_containers_must_belong_to_the_explicit_adoption_directory(self):
+        self.instance.containers.return_value = [{'Config': {'Labels': {
+            'com.docker.compose.project.working_dir': str(self.source)}}}]
+        for wrong_source in (None, self.base):
+            with self.subTest(source=wrong_source), self.assertRaisesRegex(manager.Failure, '--adopt'):
+                self.instance.install(wrong_source, TEST_URL)
+        self.assertFalse(self.paths.state.exists())
+        self.assertFalse(self.paths.env.exists())
+        self.instance.check_install(self.source, TEST_URL, self.instance.read_state())
+        self.instance.containers.return_value = [{'Config': {'Labels': {}}}]
+        with self.assertRaisesRegex(manager.Failure, '--adopt'):
+            self.instance.check_install(self.source, TEST_URL, self.instance.read_state())
+
+    def test_mistyped_adoption_directory_does_not_start_a_new_installation(self):
+        with self.assertRaisesRegex(manager.Failure, 'pasta existente'):
+            self.instance.install(self.source / 'missing', TEST_URL)
+        self.instance.docker.assert_not_called()
+        self.assertFalse(self.paths.state.exists())
+
+    def test_retry_resumes_its_original_mode_and_origin(self):
+        state = self.instance.read_state()
+        state['initial_install'] = self.instance.install_request(None, TEST_URL)
+        manager.private_write(self.paths.env, 'from own install')
+        self.instance.check_install(None, TEST_URL, state)
+        for source, origin in ((self.source, TEST_URL), (None, 'https://other.example')):
+            with self.subTest(source=source, origin=origin), self.assertRaisesRegex(manager.Failure, 'Retome'):
+                self.instance.check_install(source, origin, state)
+        # An unrelated project started during an interruption still blocks us.
+        self.instance.containers.return_value = [{'Config': {'Labels': {
+            'com.docker.compose.project.working_dir': str(self.source)}}}]
+        with self.assertRaisesRegex(manager.Failure, '--adopt'):
+            self.instance.check_install(None, TEST_URL, state)
+
+    def test_volume_that_appears_between_attempts_is_never_mounted_as_our_own(self):
+        state = {**self.instance.read_state(), 'volume_owner': 'test-owner'}
+        state['initial_install'] = self.instance.install_request(None, TEST_URL)
+        data = state['volume']
+        certs = f'{manager.PROJECT}_caddy_ip_data'
+        def docker(*args):
+            output = ''
+            if args[:2] == ('volume', 'ls'):
+                output = data if '--filter' in args else f'{data}\n{certs}'
+            return subprocess.CompletedProcess(args, 0, output, '')
+        self.instance.docker.side_effect = docker
+        with self.assertRaisesRegex(manager.Failure, 'certificados'):
+            self.instance.check_install(None, TEST_URL, state)
+        manager.private_write(self.paths.env, f'PUBLIC_BASE_URL={TEST_URL}\n')
+        with self.assertRaisesRegex(manager.Failure, 'certificados'):
+            self.instance.initialize_volume('example', state)
+        self.assertFalse(any(call.args[0] == 'run' for call in self.instance.docker.call_args_list))
+        self.instance.docker.assert_any_call('volume', 'create', '--label',
+                                            f'{manager.VOLUME_OWNER}=test-owner', certs)
+
+    def test_new_install_cannot_update_an_existing_managed_restaurant(self):
+        self.instance.save_state({**self.instance.read_state(), 'installation_complete': True})
+        with self.assertRaisesRegex(manager.Failure, 'já tem uma instalação'):
+            self.instance.install(None, TEST_URL)
+        self.instance.docker.assert_not_called()
+        self.instance.fetch_release.assert_not_called()
 
 
 class TransitionTests(PathsCase):

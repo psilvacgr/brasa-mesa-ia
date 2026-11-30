@@ -2,8 +2,11 @@
 
 ## Configuração por restaurante
 
-No teste de 30 de novembro de 2026, passaram **440 testes Python e 78 testes JavaScript**. O TypeScript compilou, o Vite gerou a interface, a verificação dos arquivos de distribuição passou e os ZIPs de Linux e Raspberry passaram na checagem de integridade.
+Na revisão de 30 de novembro de 2026, passaram **462 testes Python e 82 testes JavaScript**. O TypeScript compilou, o Vite gerou a interface e os pacotes Linux e Raspberry passaram nas verificações de conteúdo e integridade.
 
+- Em Docker local, o instalador ignorou o arquivo de configuração de outro restaurante deixado na pasta de execução. Um volume de certificados de outra instalação interrompeu o processo antes do uso. Ao retomar, o instalador reconheceu os três volumes que criou para dados e certificados.
+- No atendimento por texto de uma cafeteria fictícia, o cliente pediu “tapioca de queijo e tomate sem tomate e café espresso” em uma frase e escolheu “Sem açúcar” para o café. Após a confirmação, a cozinha recebeu os dois itens com as escolhas corretas por R$ 26,00. Os testes também cobriram um pedido ambíguo e um segundo item esgotado, ambos com o rascunho preservado.
+- O servidor gerou uma apresentação de 10 produtos com 80 ingredientes cada. O cliente de voz percorreu os 810 passos com eventos de áudio simulados. A resposta inicial ao serviço de voz continha apenas o identificador e a contagem de passos. Cada trecho de narração foi enviado na sua vez.
 - Uma imagem construída com o Dockerfile do projeto foi iniciada sem rede externa, com volume de dados temporário e sem chave OpenAI. O banco começou sem cardápio nem identidade. O exemplo de cafeteria foi importado pela entrada padrão e um dispositivo pareado no ponto `B1` recebeu a identidade e os dois produtos corretos.
 - Também foi reaberto um banco criado com a revisão pública anterior. Nome, cardápio e pedido confirmado ficaram iguais após a atualização.
 - Em uma cantina simulada, o cliente retirou um ingrediente e escolheu o preparo de uma bebida. A cozinha recebeu o pedido confirmado com ambas as escolhas. Uma reimportação do perfil preservou o pedido já enviado.

@@ -99,10 +99,26 @@ const ALLOWED_ACTIONS = new Set([
 ]);
 const SETUP_TIMEOUT_MS = 15_000;
 const MAX_SESSION_MS = 5 * 60_000;
+// present_products accepts ten products, each with a photo and up to 80 catalog ingredients.
+const MAX_PRESENTATION_PRODUCTS = 10;
+const MAX_PRODUCT_INGREDIENTS = 80;
+const MAX_PRESENTATION_STEPS = MAX_PRESENTATION_PRODUCTS * (1 + MAX_PRODUCT_INGREDIENTS);
+const MAX_NARRATION_CHARACTERS = 1200;
 // The normal close uses the playback-drained event, plus a small output tail.
 // A generous grace is only a fallback when the browser/server omits that event.
 const CLOSING_TAIL_MS = 350;
 const CLOSING_MAX_MS = 60_000;
+
+function validPresentationFrame(frame: PresentationFrame | null): boolean {
+  if (!frame || typeof frame.product_id !== "string" || !frame.product_id || frame.product_id.length > 100) return false;
+  const { narration, ingredient_index } = frame;
+  // The Python catalog limits Unicode code points. Check the UTF-16 size before counting them.
+  if (typeof narration !== "string" || narration.length > 2 * MAX_NARRATION_CHARACTERS ||
+      [...narration].length > MAX_NARRATION_CHARACTERS || !narration.trim()) return false;
+  if (frame.view === "photo") return ingredient_index === null;
+  return frame.view === "layers" && typeof ingredient_index === "number" && Number.isInteger(ingredient_index) &&
+    ingredient_index >= 0 && ingredient_index < MAX_PRODUCT_INGREDIENTS;
+}
 
 export class VoiceClient {
   private readonly options: VoiceClientOptions;
@@ -1007,7 +1023,10 @@ export class VoiceClient {
           if (!this.isCurrent(generation)) return;
           if (call.name === "review_order") this.reviewedOnTurn = userTurn;
           if (call.name === "confirm_order") this.finishOrder(output);
-          if (call.name === "present_products" && userTurn === this.latestUserTurn && !this.closingOrder) this.preparePresentation(output, userTurn);
+          if (call.name === "present_products") {
+            if (userTurn !== this.latestUserTurn || this.closingOrder) throw new Error("A apresentação foi interrompida.");
+            output = this.preparePresentation(output, userTurn);
+          }
         } catch (error) {
           output = { error: error instanceof Error ? error.message : "Não foi possível executar essa ação. Tente novamente." };
         }
@@ -1080,29 +1099,31 @@ export class VoiceClient {
     } else this.send({ type: "response.create" });
   }
 
-  private preparePresentation(result: unknown, turn: number): void {
+  private preparePresentation(result: unknown, turn: number): Record<string, unknown> {
     if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("A apresentação não foi recebida.");
     const data = result as Record<string, unknown>;
-    if (data.error) return;
+    if (data.error) return data;
     const plan = data.presentation as PresentationPlan | undefined;
-    if (!plan || typeof plan.id !== "string" || !plan.id || plan.id.length > 200 || !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.length > 100 || !plan.steps.every(frame =>
-      frame && typeof frame.product_id === "string" && frame.product_id.length > 0 && frame.product_id.length <= 100 &&
-      (frame.view === "photo" && frame.ingredient_index === null || frame.view === "layers" && Number.isInteger(frame.ingredient_index) && Number(frame.ingredient_index) >= 0 && Number(frame.ingredient_index) < 50) &&
-      typeof frame.narration === "string" && !!frame.narration.trim() && frame.narration.length <= 1200)) {
+    if (!plan || typeof plan.id !== "string" || !plan.id || plan.id.length > 200 ||
+      !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.length > MAX_PRESENTATION_STEPS ||
+      !plan.steps.every(validPresentationFrame) ||
+      new Set(plan.steps.map(frame => frame.product_id)).size > MAX_PRESENTATION_PRODUCTS) {
       throw new Error("O servidor não retornou uma apresentação válida do cardápio.");
     }
     const steps = plan.steps.map(frame => ({ ...frame }));
     if (this.presentation?.turn === turn && !this.presentation.requestPending && !this.presentation.responseId) {
-      if (this.presentation.plan.steps.length + steps.length > 100) throw new Error("Escolha menos produtos por apresentação.");
+      if (this.presentation.plan.steps.length + steps.length > MAX_PRESENTATION_STEPS) throw new Error("Escolha menos produtos por apresentação.");
       this.presentation.plan.steps.push(...steps);
-      return;
+    } else {
+      this.cancelPresentation(false);
+      this.presentation = {
+        plan: { id: plan.id, steps }, nonce: `${this.generation}_${Date.now()}_${Math.random().toString(16).slice(2)}`,
+        index: 0, turn, responseId: null, requestPending: false,
+        done: false, audioStarted: false, audioStopped: false, deadline: null,
+      };
     }
-    this.cancelPresentation(false);
-    this.presentation = {
-      plan: { id: plan.id, steps }, nonce: `${this.generation}_${Date.now()}_${Math.random().toString(16).slice(2)}`,
-      index: 0, turn, responseId: null, requestPending: false,
-      done: false, audioStarted: false, audioStopped: false, deadline: null,
-    };
+    // Narration is sent one segment at a time. Keep the full catalog plan off the data channel.
+    return { presentation: { id: plan.id, step_count: steps.length } };
   }
 
   private advancePresentation(run: PresentationRun): void {

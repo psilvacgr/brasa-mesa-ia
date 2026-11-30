@@ -8,15 +8,23 @@ Antes de usar o gerenciador, siga o guia de [versões assinadas e migração](AT
 
 No Windows, abra `installer/instalar-brasa.cmd` na cópia verificada, informe o host, a porta e o usuário SSH do **seu** servidor, além da origem HTTPS pública do restaurante e confira o destino exibido antes de autorizar a transferência. Compare a identidade SSH com a informação fornecida pelo administrador do servidor. O bootstrap usa OpenSSH do Windows e solicita as credenciais no terminal, quando necessário.
 
-No Linux, execute na pasta do projeto. Informe a origem pública da instalação e, para adotar uma instalação anterior, o diretório existente. O exemplo lê ambos no terminal.
+No Linux, execute na pasta que contém o instalador verificado. Para iniciar um restaurante novo, informe a origem HTTPS.
 
 ```bash
 read -r -p 'Origem HTTPS da instalação, com a porta: ' origem
+sudo bash installer/install.sh --public-url "$origem"
+```
+
+A instalação nova usa o modelo da versão assinada. Um `.env` ou `.env.example` deixado na pasta de onde você executa o comando fica fora da configuração. Se houver configuração, contêineres ou volumes de dados e certificados de um Brasa anterior no servidor, o instalador interrompe a operação. Para adotar a instalação existente, indique a pasta original. No PowerShell, use `-AdoptPath` com o caminho no Linux.
+
+```bash
 read -r -p 'Pasta da instalação a adotar: ' pasta
 sudo bash installer/install.sh --public-url "$origem" --adopt "$pasta"
 ```
 
-Para uma instalação nova, omita `--adopt`. Para cadastrar o cardápio ao instalar, acrescente `--restaurant-profile "$perfil"`, onde `perfil` é o caminho de um JSON privado no Linux. No assistente PowerShell, `-RestaurantProfile` também aponta para o arquivo no Linux. Você pode instalar com o cardápio vazio e cadastrá-lo depois com `sudo brasa restaurant --file "$perfil"`. [Formato e exemplo](PERFIL_DO_RESTAURANTE.md). A opção `--install-dependencies` permite instalar dependências ausentes. O servidor precisa de Ubuntu 22.04 ou mais recente, Python 3.10+, systemd e Docker com Compose. Na implantação por IPv4, confira a disponibilidade da porta 80 e da porta HTTPS escolhida conforme o [guia de HTTPS por IP](ACESSO_POR_IP.md).
+Para retomar uma instalação interrompida, repita a mesma origem e a mesma opção de adoção. Em uma central já gerenciada, consulte `sudo brasa status` e use `sudo brasa update` para atualizar.
+
+Para cadastrar o cardápio ao instalar, acrescente `--restaurant-profile "$perfil"`, onde `perfil` é o caminho de um JSON privado no Linux. No assistente PowerShell, `-RestaurantProfile` também aponta para o arquivo no Linux. Você pode instalar com o cardápio vazio e cadastrá-lo depois com `sudo brasa restaurant --file "$perfil"`. [Formato e exemplo](PERFIL_DO_RESTAURANTE.md). A opção `--install-dependencies` permite instalar dependências ausentes. O servidor precisa de Ubuntu 22.04 ou mais recente, Python 3.10+, systemd e Docker com Compose. Na implantação por IPv4, confira a disponibilidade da porta 80 e da porta HTTPS escolhida conforme o [guia de HTTPS por IP](ACESSO_POR_IP.md).
 
 ## 2. Atualizações
 

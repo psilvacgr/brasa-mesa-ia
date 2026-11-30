@@ -11,13 +11,13 @@ usage() {
     cat <<'EOF'
 Uso: sudo bash installer/install.sh [opções]
 
-  --adopt CAMINHO             Importa a instalação existente; pasta ausente inicia uma nova.
+  --adopt CAMINHO             Adota os dados da instalação existente na pasta indicada.
   --public-url ORIGEM         Origem HTTPS desta instalação, obrigatória.
   --restaurant-profile JSON  Importa o perfil indicado somente na configuração inicial.
   --install-dependencies     Instala dependências ausentes; Docker existente é mantido.
   -h, --help                 Mostra esta ajuda.
 
-Sem --adopt, usa a pasta do projeto que contém este instalador. A instalação requer Ubuntu
+Sem --adopt, inicia uma instalação nova a partir do modelo da versão assinada. A instalação requer Ubuntu
 22.04 ou mais recente, root e um daemon Docker local. O gerenciador solicita
 somente no terminal as credenciais necessárias à configuração inicial.
 EOF
@@ -29,7 +29,6 @@ fail() {
 }
 
 source_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-source_root="$(dirname -- "$source_dir")"
 adopt_path=''
 public_url=''
 restaurant_profile=''
@@ -92,9 +91,8 @@ done < /etc/os-release
 if [[ -x /usr/bin/python3 ]]; then
     /usr/bin/python3 -IB "$source_dir/manager.py" check-origin "$public_url" || fail 'Origem HTTPS inválida.'
 fi
-adopt_path="${adopt_path:-$source_root}"
-if [[ -e "$adopt_path" || -L "$adopt_path" ]] && [[ ! -d "$adopt_path" ]]; then
-    fail 'O caminho indicado em --adopt existe, mas não é um diretório.'
+if [[ -n "$adopt_path" && ! -d "$adopt_path" ]]; then
+    fail 'Informe uma pasta existente em --adopt.'
 fi
 
 for filename in manager.py db_tasks.py; do
@@ -164,7 +162,10 @@ fi
 /usr/bin/python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' || \
     fail 'É necessário Python 3.10 ou mais recente.'
 /usr/bin/python3 -IB "$source_dir/manager.py" check-origin "$public_url" || fail 'Origem HTTPS inválida.'
-adopt_path="$(/usr/bin/python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=False))' "$adopt_path")"
+install_args=(--public-url "$public_url")
+if [[ -n "$adopt_path" ]]; then
+    install_args+=(--adopt "$adopt_path")
+fi
 docker --host unix:///var/run/docker.sock compose version >/dev/null 2>&1 || \
     fail 'Docker Compose não está disponível. O Docker existente não foi substituído; ajuste o plugin Compose manualmente.'
 docker --host unix:///var/run/docker.sock info >/dev/null 2>&1 || \
@@ -176,6 +177,10 @@ command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]] || \
 [[ ! -L /run/lock/brasa-mesa-ia.lock ]] || fail 'O arquivo de trava não pode ser um link simbólico.'
 exec 9>/run/lock/brasa-mesa-ia.lock
 flock -n 9 || fail 'Outro processo de instalação ou atualização do Brasa está em andamento.'
+
+# Refuse an unrequested adoption before replacing even the installed manager.
+# The manager checks again under its own lock before making deployment changes.
+/usr/bin/python3 -IB "$source_dir/manager.py" check-install "${install_args[@]}"
 
 for directory in /opt/brasa-mesa-ia /opt/brasa-mesa-ia/installer /opt/brasa-mesa-ia/installer/systemd; do
     [[ ! -L "$directory" ]] || fail "O diretório de instalação não pode ser um link: $directory"
@@ -226,8 +231,7 @@ flock -u 9
 exec 9>&-
 
 printf 'Gerenciador instalado. Iniciando a configuração do Brasa.\n'
-install_args=(install --adopt "$adopt_path" --public-url "$public_url")
 if [[ -n "$restaurant_profile" ]]; then
     install_args+=(--restaurant-profile "$restaurant_profile")
 fi
-exec /usr/local/bin/brasa "${install_args[@]}"
+exec /usr/local/bin/brasa install "${install_args[@]}"
